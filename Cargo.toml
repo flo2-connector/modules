@@ -1,0 +1,17 @@
+# modules: the modules more than one program is built from. One crate per module under crates/, each at a version of
+# its own. checks/ is no module: it holds the checks that read every module.
+[workspace]
+resolver = "3"
+members = ["crates/*", "checks"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
