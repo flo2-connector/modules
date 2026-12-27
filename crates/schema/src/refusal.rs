@@ -79,7 +79,8 @@ pub enum RefusalKind {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Refusal {
-    pub kind: RefusalKind,
+    /// What is wrong. Boxed, so that an error that holds a refusal stays small.
+    pub kind: Box<RefusalKind>,
     /// Whether the type is a record type or a link type.
     pub on: TypeKind,
     /// The record or link type.
@@ -109,7 +110,7 @@ impl Schema {
         property: Option<&str>,
     ) -> Refusal {
         let mut refusal = Refusal {
-            kind,
+            kind: Box::new(kind),
             on,
             type_name: type_name.to_string(),
             property: property.map(str::to_string),
@@ -131,7 +132,7 @@ pub fn plain_words(refusal: &Refusal) -> String {
         Some(property) => format!("{name}.{property}"),
         None => name.clone(),
     };
-    match &refusal.kind {
+    match &*refusal.kind {
         RefusalKind::UnknownType => format!("{name} is not a {what} type of this schema"),
         RefusalKind::Retired { since, instead } => {
             let mut said = format!("{on} was given up");

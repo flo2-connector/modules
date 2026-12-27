@@ -46,7 +46,7 @@ fn end<'a>(record_type: &'a str, id: &'a str) -> End<'a> {
 fn found(refusals: &[Refusal]) -> Vec<(Option<&str>, &RefusalKind)> {
     refusals
         .iter()
-        .map(|r| (r.property.as_deref(), &r.kind))
+        .map(|r| (r.property.as_deref(), &*r.kind))
         .collect()
 }
 
@@ -241,7 +241,7 @@ fn a_link_that_runs_down_an_axis_goes_from_a_higher_type_to_a_lower_one() {
 #[test]
 fn one_value_is_checked_as_a_records_is() {
     let schema = schema();
-    let kind = |t: &str, p: &str, v: Value| schema.check_value(t, p, &v).map(|r| r.kind);
+    let kind = |t: &str, p: &str, v: Value| schema.check_value(t, p, &v).map(|r| *r.kind);
     assert_eq!(kind("House", "rooms", Value::Int(1)), None);
     assert_eq!(kind("House", "not_declared", Value::Int(1)), None);
     assert_eq!(kind("House", "name", Value::Null), Some(RefusalKind::Empty));
