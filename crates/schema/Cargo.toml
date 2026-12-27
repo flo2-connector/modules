@@ -1,0 +1,25 @@
+[package]
+name = "schema"
+# Its own version: each module moves at its own pace. It started here at flo2-core's.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The record types and link types a program's schema files declare, and the check of one record or link against them"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# The YAML reader of the schema files (detailed design 2, choice S2).
+serde_yaml_ng = "0.10"
+# The full-text mark and each type's 8-byte code (choice S3).
+sha2 = "0.11"
+
+[dev-dependencies]
+# `float_roundtrip`: a number read back is the number written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# A record's properties as `graph` stores them: one MessagePack map (choice S4).
+rmp-serde = "1"
+
+[lints]
+workspace = true

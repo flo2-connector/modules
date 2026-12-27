@@ -7,8 +7,9 @@ names the modules it uses and their version in its `Cargo.toml`, and joins them 
 | Module | Job | Interface | Inside | Uses |
 |---|---|---|---|---|
 | [`store`](crates/store) | keeps keyed values, commits a batch whole or not at all, and gives a point-in-time view to read from; in memory or on RocksDB | [interface 1](docs/interfaces/01-storage.md) | [detailed design 1](docs/detailed-design/01-store.md) | no module |
+| [`schema`](crates/schema) | reads the schema files a program hands it, and checks one record or link against the types they declare; it holds no file and names no type | [interface 2](docs/interfaces/02-schema.md) | [detailed design 2](docs/detailed-design/02-schema.md) | no module |
 
-`schema`, `graph`, `views` and `search` are planned to follow, one at a time. Until each does, it lives in
+`graph`, `views` and `search` are planned to follow, one at a time. Until each does, it lives in
 [flo2-core](https://github.com/flo2-connector/flo2-core), where all of them come from.
 
 ## Two kinds of module
