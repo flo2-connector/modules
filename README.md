@@ -8,8 +8,9 @@ names the modules it uses and their version in its `Cargo.toml`, and joins them 
 |---|---|---|---|---|
 | [`store`](crates/store) | keeps keyed values, commits a batch whole or not at all, and gives a point-in-time view to read from; in memory or on RocksDB | [interface 1](docs/interfaces/01-storage.md) | [detailed design 1](docs/detailed-design/01-store.md) | no module |
 | [`schema`](crates/schema) | reads the schema files a program hands it, and checks one record or link against the types they declare; it holds no file and names no type | [interface 2](docs/interfaces/02-schema.md) | [detailed design 2](docs/detailed-design/02-schema.md) | no module |
+| [`graph`](crates/graph) | the records and links of one design: read them as of one commit, or write them in one batch, checked by the schema and by the rules a program registers, with a list of what each commit changed | [3](docs/interfaces/03-read-view-and-write-batch.md), [4](docs/interfaces/04-a-kinds-rules.md), [5](docs/interfaces/05-list-of-changes.md) | [detailed design 3](docs/detailed-design/03-graph.md) | `schema`, `store` |
 
-`graph`, `views` and `search` are planned to follow, one at a time. Until each does, it lives in
+`views` and `search` are planned to follow, one at a time. Until each does, it lives in
 [flo2-core](https://github.com/flo2-connector/flo2-core), where all of them come from.
 
 ## Two kinds of module
@@ -30,8 +31,9 @@ store = { git = "https://github.com/flo2-connector/modules", rev = "<the full co
 ```
 
 Take every module of this repository at the same commit: a module here is tested with the others as they stand
-beside it. Without the `rocksdb` feature `store` keeps its values in memory only, and builds without RocksDB's C++
-compile.
+beside it. Without the `rocksdb` feature `store` and `graph` keep their values in memory only, and build without
+RocksDB's C++ compile. Each module ships a stand-in where it can be stood in for, behind the feature `stand-in`: turn it on under
+`[dev-dependencies]`, and a program tests its own modules with nothing real below them.
 
 ## Working on one
 

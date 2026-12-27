@@ -28,6 +28,11 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 /// no exception here: it is found as `"Release"`, with its quotes.
 const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
+        "graph",
+        "Release",
+        "`Ordering::Release` of the standard library, on whether a design is held in memory",
+    ),
+    (
         "store",
         "Release",
         "`Ordering::Release` of the standard library, on the last commit number",

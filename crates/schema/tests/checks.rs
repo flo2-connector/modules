@@ -2,7 +2,7 @@
 
 use schema::{
     End, Properties, Refusal, RefusalKind, Schema, Settings, TypeKind, Value, ValueKind,
-    declared_refs, props, widen_whole_numbers,
+    declared_refs, plain_words, props, widen_whole_numbers,
 };
 
 const FILE: &str = r#"
@@ -346,7 +346,7 @@ fn each_kind_of_refusal_has_plain_words_that_name_what_it_is_about() {
             "House.age was given up at 2026-01; use House.built",
             "House.zip was given up",
             "House.area holds a number, not string",
-            "House.colours holds a list of text, and has int at place 0",
+            "House.colours holds a list of text, and has int at place 1",
             "House.kind cannot be 'straw': the values allowed are brick, wood",
             "House.name is required and cannot be null",
             "House.rooms cannot be 10: it goes from 1 to 9",
@@ -395,4 +395,57 @@ fn the_properties_that_name_a_record_are_given_with_the_id_each_names() {
         ]
     );
     assert!(declared_refs(declared, &props! { "street" => 4i64 }).is_empty());
+}
+
+#[test]
+fn a_schema_lists_its_types_by_name() {
+    let schema = schema();
+    let records: Vec<&str> = schema.record_types().collect();
+    assert_eq!(records, ["Closet", "Garden", "Hall", "House", "Street"]);
+    assert_eq!(schema.link_types().collect::<Vec<_>>(), ["HOLDS", "NEAR"]);
+    let holds = schema.link_type("HOLDS").unwrap();
+    assert!(holds.to.accepts("Closet") && !holds.to.accepts("Street"));
+    assert!(schema.link_type("NEAR").unwrap().to.accepts("Street"));
+}
+
+#[test]
+fn a_value_says_its_kind_and_is_read_as_no_other() {
+    let list = Value::List(vec!["a".into()]);
+    let kinds = [
+        (Value::Null, "null"),
+        (Value::Bool(true), "bool"),
+        (Value::Int(2), "int"),
+        (Value::Float(2.5), "float"),
+        (Value::from("a"), "string"),
+        (list, "list"),
+    ];
+    for (value, name) in &kinds {
+        assert_eq!(value.type_name(), *name);
+        assert_eq!(value.is_null(), *name == "null");
+        assert_eq!(value.as_bool(), (*name == "bool").then_some(true));
+        assert_eq!(value.as_i64(), (*name == "int").then_some(2));
+    }
+    // A whole number is a number too.
+    assert_eq!(
+        kinds.map(|(v, _)| v.as_f64()),
+        [None, None, Some(2.0), Some(2.5), None, None]
+    );
+}
+
+/// The place in a list is told as a person counts, from one; the refusal's own data counts from nothing, as a list does.
+#[test]
+fn a_program_that_hands_in_no_words_has_the_plain_ones() {
+    let colours = Value::List(vec!["red".into(), Value::Int(4)]);
+    let given = props! {"name" => "a", "colours" => colours};
+    let refusal = schema().check_record("House", given).refusals.remove(0);
+    assert!(matches!(
+        *refusal.kind,
+        RefusalKind::WrongKindInList { at: 1, .. }
+    ));
+    let words = plain_words(&refusal);
+    assert_eq!(
+        words,
+        "House.colours holds a list of text, and has int at place 2"
+    );
+    assert_eq!(refusal.to_string(), words);
 }

@@ -176,7 +176,10 @@ pub fn plain_words(refusal: &Refusal) -> String {
         RefusalKind::TakenOff => format!("{on} is required and cannot be taken off"),
         RefusalKind::WrongKind { expected, got } => format!("{on} holds {expected}, not {got}"),
         RefusalKind::WrongKindInList { at, got } => {
-            format!("{on} holds a list of text, and has {got} at place {at}")
+            format!(
+                "{on} holds a list of text, and has {got} at place {}",
+                at + 1
+            )
         }
         RefusalKind::NotAllowed { got, allowed } => {
             format!(

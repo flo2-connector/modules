@@ -1,0 +1,35 @@
+[package]
+name = "graph"
+# Its own version: each module moves at its own pace. It started here at flo2-core's.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The records and links of one store: read, list, write, link, delete, and the lists of what changed"
+
+[dependencies]
+store = { path = "../store" }
+schema = { path = "../schema" }
+# A record's properties, a link's properties, the value of `meta` and each list of changes are stored as MessagePack
+# (schema's choice S4).
+serde = { version = "1", features = ["derive"] }
+rmp-serde = "1"
+# A record's content hash is SHA-256 over the properties as JSON (choice G8). An id's 8-byte hash is the first 8 bytes of
+# its SHA-256 (choice G1), as `schema` makes a type's code. `float_roundtrip`: a number read back is the number written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+
+[features]
+# The checks counted at the store run against RocksDB as well as the in-memory store (detailed design 3, section 8).
+rocksdb = ["store/rocksdb"]
+# The stand-ins (`graph::stand_in`), for the tests of a module that reads, writes or follows changes through `graph`: it
+# names the feature under its `[dev-dependencies]` and nowhere else, so no program is built with them.
+stand-in = []
+
+[dev-dependencies]
+# The stand-in store, so that a design is opened over a store whose read or commit fails.
+store = { path = "../store", features = ["stand-in"] }
+
+[lints]
+workspace = true
