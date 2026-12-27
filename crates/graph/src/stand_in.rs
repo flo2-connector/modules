@@ -748,9 +748,9 @@ mod tests {
         assert_eq!(
             ends(design.links_out("bench:one", None).unwrap()),
             [
-                end("NEEDS", "bench:one", "twice"),
                 end("HELPS_MAKE", "bench:one", "rec:a"),
                 end("HELPS_MAKE", "bench:one", "rec:b"),
+                end("NEEDS", "bench:one", "twice"),
             ]
         );
         assert_eq!(
