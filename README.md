@@ -1,1 +1,36 @@
 # modules
+
+Rust modules that more than one program is built from. Each is a black box: it has one job, an interface document
+that says everything that crosses its boundary, and a small design of its own. A program is a recipe of them: it
+names the modules it uses and their version in its `Cargo.toml`, and joins them in its own code.
+
+| Module | Job | Interface | Inside | Uses |
+|---|---|---|---|---|
+| [`store`](crates/store) | keeps keyed values, commits a batch whole or not at all, and gives a point-in-time view to read from; in memory or on RocksDB | [interface 1](docs/interfaces/01-storage.md) | [detailed design 1](docs/detailed-design/01-store.md) | no module |
+
+`schema`, `graph`, `views` and `search` are planned to follow, one at a time. Until each does, it lives in
+[flo2-core](https://github.com/flo2-connector/flo2-core), where all of them come from.
+
+## Using a module
+
+Name it at a full commit id:
+
+```toml
+[dependencies]
+store = { git = "https://github.com/flo2-connector/modules", rev = "<the full commit id>", features = ["rocksdb"] }
+```
+
+Take every module of this repository at the same commit: a module here is tested with the others as they stand
+beside it. Without the `rocksdb` feature `store` keeps its values in memory only, and builds without RocksDB's C++
+compile.
+
+## Working on one
+
+```sh
+cargo test --workspace                 # without RocksDB: quick
+cargo test --workspace --all-features  # with it: the first build is slow
+```
+
+[AGENTS.md](AGENTS.md) holds the rules, for people and for coding agents.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).

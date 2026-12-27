@@ -1,0 +1,61 @@
+# The repository's own check, run on each pull request and on each push to main. Actions are pinned by commit, with
+# their release beside. Two jobs, side by side: the quick one without RocksDB, and the one with every feature on.
+
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: without RocksDB
+            features: --no-default-features
+          - name: every feature
+            features: --all-features
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The Rust the repository names
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          rustc --version
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ runner.os }}-${{ matrix.features }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: The formatter reports no difference
+        run: cargo fmt --all --check
+
+      - name: The linter reports no warning
+        run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
+
+      - name: Every test
+        run: cargo test --locked --workspace ${{ matrix.features }}

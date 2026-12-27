@@ -1,0 +1,21 @@
+[package]
+name = "checks"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The checks that read every module of this repository. No program is built with it"
+
+[lib]
+path = "nothing.rs"
+test = false
+doctest = false
+
+[dev-dependencies]
+# Read a module's source by Rust's own grammar and tokens, with the line of each.
+syn = { version = "2", features = ["full"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+
+[lints]
+workspace = true
