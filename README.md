@@ -11,7 +11,15 @@ names the modules it uses and their version in its `Cargo.toml`, and joins them 
 `schema`, `graph`, `views` and `search` are planned to follow, one at a time. Until each does, it lives in
 [flo2-core](https://github.com/flo2-connector/flo2-core), where all of them come from.
 
-## Using a module
+## Two kinds of module
+
+The modules above are **built in**: crates a program is built with. The other kind is **called beside**: a **helper**,
+a program of its own that another calls while it runs, such as [flo2-calc](https://github.com/flo2-connector/flo2-calc),
+an exact calculator. A helper can be down, slow or out of date while the program runs; a built-in module cannot. So a
+program lists the two apart. No helper's code is kept here.
+[What a program may expect of a helper](docs/helper-standard.md) is, once, for every program and every helper.
+
+## Using a built-in module
 
 Name it at a full commit id:
 
