@@ -1,0 +1,29 @@
+[package]
+name = "views"
+# Its own version: each module moves at its own pace. It started here at flo2-core's.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Results worked out from the records and links, kept, and moved forward by each commit's list of changes"
+
+[dependencies]
+graph = { path = "../graph" }
+
+[features]
+# The checks that commit run on RocksDB as well as on `graph`'s stand-in design.
+rocksdb = ["graph/rocksdb"]
+# The stand-ins (`views::stand_in`), for the tests of a module that reads the kept results or holds them: it names the
+# feature under its `[dev-dependencies]` and nowhere else, so no program is built with them.
+stand-in = []
+
+[dev-dependencies]
+# The stand-in reader and the stand-in design, so that every ask, and each commit, is tested with no store, with a read
+# made to fail or the reader stopped.
+graph = { path = "../graph", features = ["stand-in"] }
+# To read the kitchen the tests open a real design under.
+schema = { path = "../schema" }
+
+[lints]
+workspace = true

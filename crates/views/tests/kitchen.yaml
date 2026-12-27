@@ -1,0 +1,39 @@
+# The types `views` is tested with: a kitchen. What a draft in force replaces is withdrawn; the coupling links join
+# recipes, benches, crates and the rest into a network; and chains of links lead to a feast while it is planned.
+schema:
+  name: kitchen
+  version: 1
+  node_types:
+    Apron: { properties: { name: { type: string } } }
+    Bench: { properties: { name: { type: string, required: true }, description: { type: string, required: true } } }
+    Crate: { properties: { name: { type: string, required: true }, purpose: { type: string, required: true } } }
+    Crew: { properties: { name: { type: string, required: true } } }
+    Draft:
+      properties:
+        name: { type: string, required: true }
+        decision: { type: string, required: true }
+        status: { type: enum, values: [proposed, accepted, rejected, superseded], default: proposed, indexed: true }
+    Feast:
+      properties:
+        name: { type: string, required: true }
+        status: { type: enum, values: [planned, arrived], default: planned, indexed: true }
+    Party: { properties: { name: { type: string, required: true } } }
+    Recipe:
+      properties:
+        name: { type: string, required: true }
+        statement: { type: string, required: true }
+        priority: { type: enum, values: [low, medium, high], default: medium, indexed: true }
+    Trial: { properties: { name: { type: string } } }
+  edge_types:
+    BELONGS_AT: { from: "*", to: "*" }
+    CALLS_FOR: { from: "*", to: "*" }
+    CLASHES_WITH: { from: "*", to: "*" }
+    COOKED_BY: { from: "*", to: Crew }
+    COVERS: { from: "*", to: "*" }
+    NEEDS: { from: "*", to: "*" }
+    OBEYS: { from: "*", to: "*" }
+    READIES: { from: "*", to: "*" }
+    REPLACES: { from: "*", to: "*" }
+    SERVED_AT: { from: "*", to: Feast }
+    SUITS: { from: "*", to: "*" }
+    TRIES: { from: "*", to: "*" }

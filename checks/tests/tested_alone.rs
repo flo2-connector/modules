@@ -45,7 +45,8 @@
 //! What this file cannot see: a method called on a value whose type is never named, and what a plain type's own
 //! method does, but for the ones that read a design, which are listed by name ([`READS_A_DESIGN`]) and are real. A
 //! function counts as asked when one of its name is called in those tests: which type it was called on is not read.
-//! `store`'s stand-in holds the real in-memory store inside, with failures put in: a module tested on it is tested with
+//! `store`'s stand-in holds the real in-memory store inside, with failures put in, and the stand-ins for
+//! the results of `views` build and read with the functions of `views` itself: a module tested on them is tested with
 //! no name of the real thing, not with none of its lines run.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,6 +118,29 @@ const ALONE: &[Alone] = &[
         ],
         // `graph` asks this one of the module above, at each commit; the tests answer it.
         not_asked: &["graph::InStepConsumer::move_forward"],
+    },
+    // On `graph`'s stand-in design and reader. No function of it opens anything: it is registered with a design, and
+    // asked about a view, through the traits `graph` states for its consumers. `tests/the_real_design.rs` holds the
+    // stand-in and the real design to the same answers, and the checks run on the real one over RocksDB too.
+    Alone {
+        module: "views",
+        joins: &[],
+        through_a_join: &[],
+        joining_file: None,
+        tests: &[
+            "tests/common/mod.rs",
+            "tests/a_design_that_fails.rs",
+            "tests/derived_results.rs",
+            "tests/list_of_changes.rs",
+            "src/centrality.rs",
+            "src/chains.rs",
+            "src/discontinued.rs",
+            "src/neighbours.rs",
+            "src/network.rs",
+            "src/stand_in.rs",
+            "src/state.rs",
+        ],
+        not_asked: &[],
     },
 ];
 
@@ -230,12 +254,36 @@ const PLAIN: &[(&str, &[&str])] = &[
             "graph::sanitize_text",
         ],
     ),
+    (
+        "views",
+        &[
+            // The traits a stand-in answers, and the two typed asks of the first.
+            "views::Kept",
+            "views::Results",
+            "views::keep",
+            "views::kept",
+            // Values. The definitions are the tables a program writes out for `views`.
+            "views::Chains",
+            "views::Count",
+            "views::Definitions",
+            "views::Derived",
+            "views::Direction",
+            "views::Neighbour",
+            "views::Network",
+            "views::NetworkDefinition",
+            "views::ViewsError",
+            "views::Withdrawn",
+        ],
+    ),
 ];
 
 /// The functions of a plain value that are not plain themselves: each reads a design, so whoever calls one runs the
 /// real code of that module. The second word says whether it is called on a value, where the type is not written: then
 /// the call alone names it. No module here has one yet.
-const READS_A_DESIGN: &[(&str, bool)] = &[];
+const READS_A_DESIGN: &[(&str, bool)] = &[
+    ("views::Network::build", false),
+    ("views::Withdrawn::is_withdrawn_in", true),
+];
 
 fn reads_a_design(name: &str) -> bool {
     READS_A_DESIGN.iter().any(|(of, _)| *of == name)
@@ -1609,6 +1657,21 @@ fn a_real_name_in_the_source_of_a_module_listed_as_alone_fails_wherever_it_stand
     // Code built for tests, and a module's own name that reads the same, are not it.
     let own = "#[cfg(test)] mod tests { use graph::View; fn f(x: View) {} } fn g() { crate::graph::View; }";
     assert_eq!(judged(own), Vec::<String>::new());
+}
+
+#[test]
+fn a_function_of_a_plain_value_that_reads_a_design_is_real() {
+    let judged = |lib: &str| {
+        let files = [("src/lib.rs", lib)];
+        source_of(&made_up(&files, &["views"], &[]), None).real
+    };
+    let named = |lib: &str| judged(lib).into_keys().collect::<Vec<_>>();
+    let table = "use views::Withdrawn; fn table() -> Withdrawn { Withdrawn { by_type: t() } }";
+    assert_eq!(named(table), Vec::<String>::new());
+    let asked = "fn f(d: &views::Withdrawn) { d.is_withdrawn_in(view, id); }";
+    assert_eq!(named(asked), ["views::Withdrawn::is_withdrawn_in"]);
+    let built = "use views::Network; fn f(n: &Network) { Network::build(view, def); }";
+    assert_eq!(named(built), ["views::Network::build"]);
 }
 
 #[test]
