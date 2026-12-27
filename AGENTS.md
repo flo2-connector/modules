@@ -10,6 +10,10 @@ takes the module, so read this first.
 - **A module knows nothing of the program above it.** It names no record type, link type or status word of a design
   (`checks/tests/names_nothing_of_a_design.rs`), calls into nothing above it, and uses only modules of this repository
   below it.
+- **Two kinds, never told as one.** A built-in module is a crate and lives here. A helper is a program of its own,
+  called while another runs, and its code stays in its own repository. What is kept here for helpers is the one
+  document every caller may rely on, [docs/helper-standard.md](docs/helper-standard.md). It names no program that calls
+  a helper, and changes only with a new version number and a line under its "Changes".
 - **One source.** Once a program takes a module from here, that program keeps no copy of it.
 
 ## Before and after a change
