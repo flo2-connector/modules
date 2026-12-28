@@ -142,6 +142,30 @@ const ALONE: &[Alone] = &[
         ],
         not_asked: &[],
     },
+    // On `graph`'s stand-in design and `views`' stand-in results, with the index Tantivy's own. It is attached to a
+    // design and asked about a view through the traits those two state, and opens no design.
+    // `tests/the_real_design.rs` holds the stand-ins and the real two to the same answers, and the checks run on the
+    // real two over RocksDB too.
+    Alone {
+        module: "search",
+        joins: &[],
+        through_a_join: &[],
+        joining_file: None,
+        tests: &[
+            "tests/common/mod.rs",
+            "tests/a_design_that_fails.rs",
+            "tests/left_out.rs",
+            "tests/like_reflow2.rs",
+            "tests/list_of_changes.rs",
+            "tests/one_writer.rs",
+            "tests/text_search.rs",
+            "src/follow.rs",
+            "src/hits.rs",
+            "src/index.rs",
+            "src/rebuild.rs",
+        ],
+        not_asked: &[],
+    },
 ];
 
 /// A module that is not tested alone yet: the modules below whose real code it needs, and why.
@@ -273,6 +297,24 @@ const PLAIN: &[(&str, &[&str])] = &[
             "views::NetworkDefinition",
             "views::ViewsError",
             "views::Withdrawn",
+        ],
+    ),
+    (
+        "search",
+        &[
+            // The trait a stand-in answers.
+            "search::ReadsAlike",
+            // Values: what a program hands in, a record handed in to be weighed, and what is said of a rebuild.
+            "search::BatchRecord",
+            "search::Definitions",
+            "search::Rebuilt",
+            // And what an ask answers, why it did not, and where an index is kept.
+            "search::Hit",
+            "search::IndexPlace",
+            "search::ReadAlike",
+            "search::SearchError",
+            "search::SearchResult",
+            "search::Why",
         ],
     ),
 ];

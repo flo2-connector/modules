@@ -1,0 +1,37 @@
+[package]
+name = "search"
+# Its own version: each module moves at its own pace. It started here at flo2-core's.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Full-text search over the prose of one design's records, kept in step behind the writer by each commit's list of changes"
+
+[dependencies]
+graph = { path = "../graph" }
+views = { path = "../views" }
+# Choice T1: the index is Tantivy's. The release is exact, because another one may give other scores.
+tantivy = "=0.27.0"
+# What each index commit carries (choice T2) is written as JSON in the commit's payload.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[features]
+# The checks that commit run on RocksDB as well as on `graph`'s stand-in design.
+rocksdb = ["graph/rocksdb"]
+# The stand-in for the one ask a module makes of the index before it writes (`search::stand_in`), over any reader and
+# with no index, for the tests of a module that takes `search::ReadsAlike`: it names the feature under its
+# `[dev-dependencies]` and nowhere else, so no program is built with it.
+stand-in = []
+
+[dev-dependencies]
+# The stand-ins of the two modules below, so that following a design, rebuilding and searching are tested with no store
+# and no open design, with a read made to fail or the reader stopped.
+graph = { path = "../graph", features = ["stand-in"] }
+views = { path = "../views", features = ["stand-in"] }
+# To read the kitchen the tests open a real design under.
+schema = { path = "../schema" }
+
+[lints]
+workspace = true

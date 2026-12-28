@@ -1,0 +1,28 @@
+# The types `search` is tested with: a kitchen. The words of a recipe and of a draft are searched, and a trial's are not;
+# a diary's page may be sealed, which the tests use to leave its words out.
+schema:
+  name: kitchen
+  version: 1
+  node_types:
+    Diary:
+      properties:
+        name: { type: string, required: true, fulltext: true }
+        page: { type: string, fulltext: true }
+        sealed: { type: string }
+    Draft:
+      properties:
+        name: { type: string, required: true, fulltext: true }
+        decision: { type: string, required: true, fulltext: true }
+        status: { type: enum, values: [proposed, accepted, rejected], default: proposed, indexed: true }
+    Recipe:
+      properties:
+        name: { type: string, required: true, fulltext: true }
+        statement: { type: string, required: true, fulltext: true }
+        priority: { type: enum, values: [low, medium, high], default: medium, indexed: true }
+    Trial: { properties: { name: { type: string }, statement: { type: string } } }
+  edge_types:
+    CALLS_FOR: { from: "*", to: "*" }
+    CLASHES_WITH: { from: "*", to: "*" }
+    NEEDS: { from: "*", to: "*" }
+    REPLACES: { from: "*", to: "*" }
+    SUITS: { from: "*", to: "*" }
