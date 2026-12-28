@@ -10,10 +10,10 @@ names the modules it uses and their version in its `Cargo.toml`, and joins them 
 | [`schema`](crates/schema) | reads the schema files a program hands it, and checks one record or link against the types they declare; it holds no file and names no type | [interface 2](docs/interfaces/02-schema.md) | [detailed design 2](docs/detailed-design/02-schema.md) | no module |
 | [`graph`](crates/graph) | the records and links of one design: read them as of one commit, or write them in one batch, checked by the schema and by the rules a program registers, with a list of what each commit changed | [3](docs/interfaces/03-read-view-and-write-batch.md), [4](docs/interfaces/04-a-kinds-rules.md), [5](docs/interfaces/05-list-of-changes.md) | [detailed design 3](docs/detailed-design/03-graph.md) | `schema`, `store` |
 | [`views`](crates/views) | results worked out from the records and links, kept, and moved forward at each commit: counts, neighbours, what is withdrawn, a network of the records and its centrality measure, the ids that lead to a record by chains of links | [interface 14](docs/interfaces/14-derived-results.md) | [detailed design 4](docs/detailed-design/04-views.md) | `graph` |
+| [`search`](crates/search) | full-text search over the prose of one design's records, in step behind the writer: hits by score with their records and linked records, and the records that read like a text about to be written | [interface 15](docs/interfaces/15-text-search.md) | [detailed design 5](docs/detailed-design/05-search.md) | `graph`, `views` |
 
-`search` is planned to follow. Until it does, it lives in
-[flo2-core](https://github.com/flo2-connector/flo2-core), where all of them come from. The numbers of the
-documents are flo2-core's too, so they have gaps here.
+All of them come from [flo2-core](https://github.com/flo2-connector/flo2-core). The numbers of the documents are
+flo2-core's too, so they have gaps here.
 
 ## Two kinds of module
 
