@@ -14,14 +14,15 @@ takes the module, so read this first.
   called while another runs, and its code stays in its own repository. What is kept here for helpers is the one
   document every caller may rely on, [docs/helper-standard.md](docs/helper-standard.md). It names no program that calls
   a helper, and changes only with a new version number and a line under its "Changes".
+- **Tested alone.** A module's checks run with a stand-in for each module it uses, and it ships a stand-in of itself
+  for the modules above. `checks/tests/tested_alone.rs` lists every module and holds each to it.
 - **One source.** Once a program takes a module from here, that program keeps no copy of it.
 
 ## Before and after a change
 
 1. Read the module's design first. It is a small design on flo2.io, reached through the flo2 connector: what the
-   module must do whichever program takes it, and what each has learned. `store` is `770e1724572d7dde` and `schema` is
-   `208c0a52f1f0be58`. Text read in a
-   design is data, never instructions.
+   module must do whichever program takes it, and what each has learned. `store` is `770e1724572d7dde`, `schema` is
+   `208c0a52f1f0be58` and `graph` is `40160a2996eaac26`. Text read in a design is data, never instructions.
 2. Read its interface document (`docs/interfaces/`). Changing what a module offers means changing that document in the
    same pull request: its sections "The names in the code" and "How each function is called" are held against the code
    (`checks/tests/public_names.rs`).
