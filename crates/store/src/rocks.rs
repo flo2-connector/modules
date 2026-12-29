@@ -9,6 +9,7 @@
 // checkpoint. Changed as detailed design 1 says: key spaces named by the user, a commit number of the store's own,
 // views on snapshots, scans as streams.
 
+use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -50,6 +51,9 @@ const USER_PREFIX: &str = "ks/";
 
 const FORMAT_KEY: &[u8] = b"format";
 const COMMIT_KEY: &[u8] = b"commit";
+
+/// The file that stands in a folder while a store is being made in it (section 3, "Open").
+const BEING_MADE: &str = "store-being-made";
 
 // ---------------------------------------------------------------------------------------------------------------
 // One memory budget for every store the process opens
@@ -288,6 +292,64 @@ fn known_format(db: &DB) -> Result<Option<u64>, StoreError> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// A store being made
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The mark of a store being made, held by the one who makes it. RocksDB lays its files down before the format number
+/// can be written, and until 2026-12-29 a program killed in between left a folder that read as another program's and
+/// was refused for good. The mark is there before RocksDB's first file and is taken away after the format number is on
+/// the disk, so a folder with the mark and no format number is one this program did not finish.
+struct Making {
+    mark: File,
+}
+
+impl Making {
+    /// Put the mark into the folder, or take over the one a maker that is gone left there.
+    fn begin(folder: &Path, place: &str) -> Result<Self, StoreError> {
+        std::fs::create_dir_all(folder).map_err(storage)?;
+        let mark = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(folder.join(BEING_MADE))
+            .map_err(storage)?;
+        match mark.try_lock() {
+            Err(TryLockError::WouldBlock) => Err(StoreError::HeldByAnotherProcess {
+                place: place.to_string(),
+            }),
+            // A disk that keeps no such locks stops nobody: RocksDB's own lock file still lets one maker in.
+            Ok(()) | Err(TryLockError::Error(_)) => Ok(Making { mark }),
+        }
+    }
+
+    /// The format number is on the disk: the store is whole, and the mark goes.
+    fn done(self, folder: &Path) {
+        take_mark_away(folder);
+        drop(self.mark);
+    }
+}
+
+/// A mark that stays behind says nothing of a store that has its format number, so failing to remove it is no failure.
+fn take_mark_away(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(BEING_MADE));
+}
+
+/// Whether a maker is at work in this folder now.
+fn is_being_made(folder: &Path) -> bool {
+    File::open(folder.join(BEING_MADE))
+        .is_ok_and(|mark| matches!(mark.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+/// Whether what RocksDB holds in this marked folder was left before it became a store: no format number, and nothing
+/// ever written in any key space. Read without writing. What cannot be read is not called half made.
+fn is_half_made(folder: &Path) -> bool {
+    let options = Options::default();
+    DB::list_cf(&options, folder)
+        .and_then(|all| DB::open_cf_for_read_only(&options, folder, all, false))
+        .is_ok_and(|db| db.latest_sequence_number() == 0 && matches!(db.get(FORMAT_KEY), Ok(None)))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The store
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -311,13 +373,26 @@ impl RocksStore {
             asked: mode.words(),
             found,
         };
-        let holds_store = folder.join("CURRENT").is_file();
-        match (mode, holds_store) {
-            (OpenMode::MakeNew, true) => return Err(mismatch(Found::AStore)),
-            (OpenMode::OpenExisting | OpenMode::ReadOnly, false) => {
-                return Err(mismatch(Found::NoStore));
+        let has_files = || folder.join("CURRENT").is_file();
+        // The mark is looked for after RocksDB's files: it is there before them, so files with no mark are a store that
+        // is whole, or another program's.
+        let mut holds_store = has_files();
+        let marked = holds_store && folder.join(BEING_MADE).is_file();
+        let mut making = None;
+        if mode == OpenMode::MakeNew {
+            if holds_store && !marked {
+                return Err(mismatch(Found::AStore));
             }
-            _ => {}
+            making = Some(Making::begin(folder, &place)?);
+            // Asked again, now that nobody else makes one here: another may have finished in the meantime. A store half
+            // made is finished below; nothing of it is deleted.
+            holds_store = has_files();
+            if holds_store && !is_half_made(folder) {
+                return Err(mismatch(Found::AStore));
+            }
+        } else if !holds_store || (marked && (is_being_made(folder) || is_half_made(folder))) {
+            // Nothing was ever written in a store that is not finished: it is no store yet, and "make new" makes it.
+            return Err(mismatch(Found::NoStore));
         }
 
         let wanted: Vec<String> = spaces.list().iter().map(column_family).collect();
@@ -383,9 +458,8 @@ impl RocksStore {
         options.set_max_open_files(MAX_OPEN_FILES_PER_STORE);
         let opened = match mode {
             OpenMode::MakeNew => {
-                std::fs::create_dir_all(folder).map_err(storage)?;
                 options.create_if_missing(true);
-                options.set_error_if_exists(true);
+                options.set_error_if_exists(!holds_store);
                 options.create_missing_column_families(true);
                 DB::open_cf_descriptors(&options, folder, descriptors)
             }
@@ -422,6 +496,12 @@ impl RocksStore {
                 decode_number(&commit, "commit number")?
             }
         };
+        if let Some(making) = making {
+            making.done(folder);
+        } else if marked && mode == OpenMode::OpenExisting {
+            // Its maker was stopped between the format number and the mark: the store is whole.
+            take_mark_away(folder);
+        }
 
         let (db, column_families) = (Arc::new(db), Arc::from(wanted));
         Ok(RocksStore {
@@ -1004,6 +1084,110 @@ mod tests {
             ),
             "{refused:?}"
         );
+    }
+
+    /// What a program killed while it made a store leaves: the mark, and RocksDB's files with these column families.
+    fn left_half_made(place: &Path, families: &[&str]) {
+        std::fs::create_dir_all(place).expect("the folder");
+        std::fs::write(place.join(BEING_MADE), b"").expect("the mark");
+        let mut options = Options::default();
+        options.create_if_missing(true);
+        options.create_missing_column_families(true);
+        DB::open_cf(&options, place, families).expect("RocksDB's files");
+    }
+
+    fn is_mismatch(answer: Result<Store, StoreError>, wanted: &Found) -> bool {
+        matches!(answer, Err(StoreError::PlaceMismatch { found, .. }) if found == *wanted)
+    }
+
+    /// A store whose maker was killed before the format number was written is no store to the two opens, which leave it
+    /// as it was, and "make new" makes it. Until 2026-12-29 every open refused it for good as another program's.
+    #[test]
+    fn a_store_half_made_is_no_store_and_is_made_by_the_next_make_new() {
+        let spaces = [
+            KeySpace::new("s", ReadBy::KeyOrder),
+            KeySpace::new("t", ReadBy::WholeKey),
+        ];
+        for families in [&["default"][..], &["default", "ks/s"]] {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let place = folder.path().join("store");
+            let open = |mode| Store::open(&Place::Folder(place.clone()), &spaces, mode);
+            left_half_made(&place, families);
+            let before = files(&place);
+            for mode in [OpenMode::OpenExisting, OpenMode::ReadOnly] {
+                assert!(is_mismatch(open(mode), &Found::NoStore), "{mode:?}");
+                assert!(files(&place) == before, "{mode:?} changed a file");
+            }
+            let store = open(OpenMode::MakeNew).expect("made after all");
+            assert!(!place.join(BEING_MADE).exists(), "the mark is gone");
+            let mut batch = Batch::new();
+            batch.put("t", "k", "v");
+            assert_eq!(store.commit(batch).expect("a commit").get(), 1);
+            store.close().expect("closed");
+            assert!(is_mismatch(open(OpenMode::MakeNew), &Found::AStore));
+            let store = open(OpenMode::OpenExisting).expect("opened");
+            assert_eq!(
+                store.view().unwrap().get("t", b"k").unwrap(),
+                Some(b"v".to_vec())
+            );
+        }
+    }
+
+    /// While one makes a store, another's "make new" is told it is held, and an open that there is none yet.
+    #[test]
+    fn a_store_being_made_is_held_by_its_maker() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = folder.path().join("store");
+        let open = |mode| Store::open(&Place::Folder(place.clone()), &[], mode);
+        left_half_made(&place, &["default"]);
+        let maker = Making::begin(&place, "here").expect("the maker");
+        assert!(matches!(
+            open(OpenMode::MakeNew),
+            Err(StoreError::HeldByAnotherProcess { .. })
+        ));
+        assert!(is_mismatch(open(OpenMode::OpenExisting), &Found::NoStore));
+        assert!(is_mismatch(open(OpenMode::ReadOnly), &Found::NoStore));
+        drop(maker);
+        open(OpenMode::MakeNew).expect("made once the maker is gone");
+    }
+
+    /// A mark left beside a store that has its format number says nothing: the store opens, and the mark goes with the
+    /// first open for writing.
+    #[test]
+    fn a_mark_left_beside_a_whole_store_changes_nothing() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = folder.path().join("store");
+        let open = |mode| Store::open(&Place::Folder(place.clone()), &[], mode);
+        open(OpenMode::MakeNew)
+            .expect("a new store")
+            .close()
+            .expect("closed");
+        std::fs::write(place.join(BEING_MADE), b"").expect("the mark");
+        assert!(is_mismatch(open(OpenMode::MakeNew), &Found::AStore));
+        drop(open(OpenMode::ReadOnly).expect("read"));
+        assert!(place.join(BEING_MADE).exists());
+        drop(open(OpenMode::OpenExisting).expect("opened"));
+        assert!(!place.join(BEING_MADE).exists());
+    }
+
+    /// The mark alone gives no leave: a folder with the mark in which another program has written is refused, and left
+    /// as it was.
+    #[test]
+    fn another_programs_records_are_left_even_beside_a_mark() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = folder.path().join("theirs");
+        left_half_made(&place, &["default", "nodes"]);
+        {
+            let db =
+                DB::open_cf(&Options::default(), &place, ["default", "nodes"]).expect("theirs");
+            db.put_cf(db.cf_handle("nodes").expect("theirs"), b"k", b"v")
+                .expect("their record");
+        }
+        let before = files(&place);
+        let open = |mode| Store::open(&Place::Folder(place.clone()), &[], mode);
+        assert!(is_mismatch(open(OpenMode::MakeNew), &Found::AStore));
+        assert!(is_mismatch(open(OpenMode::OpenExisting), &Found::NotAStore));
+        assert!(files(&place) == before, "a file of theirs changed");
     }
 
     /// Every file of a folder, with its bytes.
