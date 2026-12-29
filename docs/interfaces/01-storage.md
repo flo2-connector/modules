@@ -51,6 +51,9 @@ flowchart LR
 - A store has a **format number**, written when it is made. A program that meets a higher format number than it
   knows refuses to open the store. Nothing is written in a folder before its format number is known: a store another
   program made, or a later version, is refused and left as it was (2026-12-22).
+- **A store is there once its format number is.** One whose maker was stopped before that is no store yet: "open
+  existing" and "open read-only" find none, and "make new" makes it. Nothing was ever answered as written in it, so
+  nothing is lost. While another program is making one, "make new" is refused as held (2026-12-29).
 
 ## 3. What crosses
 
@@ -198,8 +201,8 @@ Values, streams, commit numbers, and failures (section 5). Nothing else: `store`
 
 | Failure | When |
 |---|---|
-| The place is not what the open asked for | "make new" where a store exists; "open existing" where none does; "open read-only" of a store that lacks a key space the open names, since a read-only open adds none (settled 2026-12-15) |
-| The store is held by another process | open |
+| The place is not what the open asked for | "make new" where a store exists; "open existing" and "open read-only" where none does, or where one was never finished (section 2); "open read-only" of a store that lacks a key space the open names, since a read-only open adds none (settled 2026-12-15) |
+| The store is held by another process | open; and "make new" while another program makes one there (added 2026-12-29) |
 | The format number is higher than this program knows | open |
 | A write was asked of a read-only store | commit |
 | The key space is not one the store was opened with | any ask |
@@ -246,6 +249,8 @@ For step 4. Each is run against both backends unless it says otherwise.
 
 - A view taken before a commit still reads the old values after it.
 - A batch whose commit is cut off (the process is killed, RocksDB only) leaves all of it or none of it.
+- A program killed while it makes a store leaves a whole store, or none and a place where one can be made (RocksDB
+  only; added 2026-12-29).
 - "Delete every key under this prefix" removes an earlier put of the same batch and keeps a later one.
 - A count and a key scan copy no value out (counted at the backend).
 - A scan of far more keys than fit the memory limit completes in bounded memory (RocksDB only).

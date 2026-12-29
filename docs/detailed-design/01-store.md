@@ -88,6 +88,16 @@ from every user, which holds the commit number and the format number.
   (`crates/store/src/rocks.rs`, `another_programs_store_is_refused_and_left_byte_for_byte_as_it_was` and
   `a_store_made_by_a_later_format_is_refused_before_anything_is_read`). Until 2026-12-22 the key spaces were added
   first, and reflow2 could no longer open a design flo2-core had refused.
+
+  RocksDB lays its files down before the format number can be written, so "make new" first puts a mark in the folder, the
+  file `store-being-made`, holds a lock on it, and takes it away once the format number is on the disk. A folder with
+  the mark, no format number and nothing ever written in any key space is a store half made: the two opens answer that
+  no store is there, and the next "make new" finishes it and deletes nothing. A locked mark means its maker is at work,
+  and a second "make new" is answered "held by another process". The mark alone gives no leave: with no mark, or with
+  anything written, the folder is another program's and stays as it was. A mark left beside a store that has its format
+  number says nothing, and goes with the next open for writing. Until 2026-12-29 there was no mark, and a program killed
+  in that moment (7 to 15 of 150 kills aimed at it) left a folder every open refused for good; one left so by a version
+  before the mark is still refused, since nothing in it says who made it.
 - **In memory:** one ordered map per key space. Its commit number starts at zero each time.
 
 Opening reads two keys, and for writing the format number once more. It scans nothing, as rule 6 of the module list
@@ -275,6 +285,8 @@ the commit number is in the same batch.
 
 - a view taken before a commit still reads the old values after it;
 - a batch cut off by killing the process leaves all of it or none of it (RocksDB only);
+- a program killed while it makes a store leaves a whole store, or none and a place where one can be made (RocksDB
+  only; `crates/store/tests/process.rs`, which kills until five kills came in that moment);
 - "delete every key under this prefix" removes an earlier put of the same batch and keeps a later one;
 - a scan of far more keys than the memory limit completes in bounded memory (RocksDB only);
 - the commit number is the same after a close and an open, and one higher after a commit that changed something.
@@ -287,6 +299,8 @@ the commit number is in the same batch.
 - the commit number has no gaps over many commits, and a batch that changes nothing leaves it as it was (C2);
 - a second process's open fails as "held by another process";
 - a store made by a later format is refused before anything is read, with every file as it was;
+- a store half made is no store to the two opens and is made by the next "make new"; one being made is held by its
+  maker; a mark beside a whole store changes nothing; another program's records are left even beside a mark;
 - the shared budget holds with many stores open (memory in use stays at or under it;
   `crates/store/tests/shared_budget.rs`). With the settings C6 started from it did not: with twelve stores open the
   write buffers held 33.7 MB, all of it pinned, against a 16 MiB share and a 32 MiB limit, and the test was kept and

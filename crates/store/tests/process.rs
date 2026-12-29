@@ -2,6 +2,8 @@
 //!
 //! - interface 1, section 8: "a batch whose commit is cut off (the process is killed) leaves all of it or none of
 //!   it";
+//! - the same section: "a program killed while it makes a store leaves a whole store, or none and a place where one can
+//!   be made";
 //! - detailed design 1, section 8: "a second process's open fails as 'held by another process'".
 //!
 //! The second process is this test program run again on one ignored test, which does nothing unless the parent
@@ -10,11 +12,11 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use store::{
-    Batch, Direction, Durability, KeyRange, KeySpace, OpenMode, Place, ReadBy, Store, StoreError,
-    set_commit_durability,
+    Batch, Direction, Durability, Found, KeyRange, KeySpace, OpenMode, Place, ReadBy, Store,
+    StoreError, set_commit_durability,
 };
 
 const FOLDER: &str = "STORE_TEST_CHILD_FOLDER";
@@ -176,6 +178,81 @@ fn a_batch_cut_off_by_killing_the_process_leaves_all_of_it_or_none() {
         }
     }
     assert_eq!(rounds, 6);
+}
+
+/// The second process of the making check: make one store after another until killed.
+#[test]
+#[ignore = "run by `a_program_killed_while_it_makes_a_store_leaves_one_or_none`, in a second process"]
+fn second_process_makes_stores_until_killed() {
+    let Some(folder) = std::env::var_os(FOLDER) else {
+        return;
+    };
+    for n in 0u64..=u64::MAX {
+        let own = Path::new(&folder).join(n.to_string());
+        let store = Store::open(&place(&own), &key_spaces(), OpenMode::MakeNew).expect("made");
+        say(&format!("made {n}"));
+        store.close().expect("closed");
+    }
+}
+
+/// Killed as soon as RocksDB's first files are there, the maker leaves each folder either a whole store or none, and
+/// where there is none one can be made. Until 2026-12-29 a kill between those files and the format number left a folder
+/// refused for good. A round whose kill comes too late shows nothing, so rounds are run until enough came in time.
+#[test]
+fn a_program_killed_while_it_makes_a_store_leaves_one_or_none() {
+    let started = Instant::now();
+    let (mut rounds, mut met) = (0u64, 0u64);
+    while met < 5 {
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "in {rounds} rounds only {met} kills came between RocksDB's files and the format number"
+        );
+        rounds += 1;
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let mut child = second_process(
+            "second_process_makes_stores_until_killed",
+            folder.path(),
+            "forced",
+        );
+        let mut lines = BufReader::new(child.stdout.take().expect("its output")).lines();
+        next_said(&mut lines, "made 0").expect("the second process makes stores");
+        while !place_has_files(&folder.path().join("1")) {
+            assert!(
+                child.try_wait().expect("asked").is_none(),
+                "the maker ended by itself"
+            );
+            std::hint::spin_loop();
+        }
+        // Later in the making from round to round, so that more or fewer key spaces are there.
+        std::thread::sleep(Duration::from_micros(rounds % 5 * 400));
+        child.kill().expect("killed");
+        child.wait().expect("ended");
+
+        for own in std::fs::read_dir(folder.path()).expect("the stores") {
+            let own = own.expect("a store's folder").path();
+            let open = |mode| Store::open(&place(&own), &key_spaces(), mode);
+            let store = match open(OpenMode::OpenExisting) {
+                Ok(store) => store,
+                Err(StoreError::PlaceMismatch {
+                    found: Found::NoStore,
+                    ..
+                }) => {
+                    met += u64::from(place_has_files(&own));
+                    open(OpenMode::MakeNew).expect("made after all")
+                }
+                Err(e) => panic!("round {rounds}: {e}"),
+            };
+            let mut batch = Batch::new();
+            batch.put("meta", "k", "v");
+            assert_eq!(store.commit(batch).expect("a commit").get(), 1);
+            store.close().expect("closed");
+        }
+    }
+    println!("stores met half made: {met} in {rounds} rounds");
+}
+
+fn place_has_files(own: &Path) -> bool {
+    own.join("store").join("CURRENT").is_file()
 }
 
 /// The second process of the lock check: open the store, say so, and hold it until its input closes.
