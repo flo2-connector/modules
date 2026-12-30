@@ -72,6 +72,7 @@ schema:
     Sighting:
       properties:
         date: { type: string, required: true }
+        how_many: { type: int, required: true, range: [1, 100000] }
         notes: { type: string, fulltext: true }
   edge_types:
     OF: { from: Sighting, to: Bird }
@@ -79,7 +80,18 @@ schema:
 ```
 
 `node_types` are kinds of record, and `edge_types` are kinds of link, each with the kind of record it runs from and to.
-A property marked `fulltext` is searched. Every key a schema file may hold is in
+A property marked `fulltext` is searched. The types a property may have:
+
+| `type` | In `props!` | Read back with | It may also say |
+|---|---|---|---|
+| `string`, `datetime` | text | `as_str` | |
+| `enum` | text, one of its `values` | `as_str` | `values: [wood, water, town]` (needed) |
+| `int` | an `i64` | `as_i64` | `range: [1, 9]` |
+| `float` | an `f64` | `as_f64` | `range: [0.5, 100]` |
+| `bool` | `true` or `false` | `as_bool` | |
+
+Any of them may be `required: true`, or have a `default`. A link type may have `properties` too, written where
+`saw` gives `Properties::new()`, and read from `link.properties`. Every key a schema file may hold is in
 [interface 2](interfaces/02-schema.md#a-schema-file).
 
 ## 4. Put the modules together
@@ -99,14 +111,14 @@ use graph::{
     WriterFacts, props,
 };
 use search::{IndexPlace, Search};
-use views::{Count, Views};
+use views::{Count, Direction, Views};
 
 pub type Failure = Box<dyn Error>;
 
 /// `schema` reads the program's own types, once.
 static BIRDS: LazyLock<Schema> = LazyLock::new(|| {
     let file = ("birds.yaml", include_str!("../birds.yaml"));
-    Schema::read(&[file], &schema::Settings::default()).expect("birds.yaml is a schema")
+    Schema::read(&[file], &schema::Settings::default()).expect("the schema reads")
 });
 
 pub struct Notebook {
@@ -173,11 +185,24 @@ impl Notebook {
         self.write(|batch| batch.put_record("Place", id, place, Expect::New).map(drop))
     }
 
+    /// Change one property of a bird that is there. The others stay as they are.
+    pub fn describe(&self, id: &str, looks: &str) -> Result<(), Failure> {
+        let set = props! { "looks" => looks };
+        self.write(|batch| batch.change_record("Bird", id, set, &[]).map(drop))
+    }
+
     /// One sighting: a record and its two links. A bird or a place the notebook does not hold is refused by `graph`,
     /// and the sighting is not kept either.
-    pub fn saw(&self, bird: &str, place: &str, date: &str, notes: &str) -> Result<(), Failure> {
+    pub fn saw(
+        &self,
+        bird: &str,
+        place: &str,
+        date: &str,
+        how_many: i64,
+        notes: &str,
+    ) -> Result<(), Failure> {
         let id = format!("{date}-{bird}-{place}");
-        let sighting = props! { "date" => date, "notes" => notes };
+        let sighting = props! { "date" => date, "how_many" => how_many, "notes" => notes };
         self.write(|batch| {
             batch.put_record("Sighting", &id, sighting, Expect::New)?;
             batch.put_link("OF", "Sighting", &id, "Bird", bird, Properties::new())?;
@@ -201,7 +226,9 @@ impl Notebook {
             for place in view.links_out(&sighting, Some("AT"))? {
                 if let Some(place) = view.record("Place", &place?.to)? {
                     let (date, notes) = (text(&seen, "date"), text(&seen, "notes"));
-                    said += &format!("  {date}, {}: {notes}\n", text(&place, "name"));
+                    let how_many = seen.properties.get("how_many").and_then(|n| n.as_i64());
+                    let (how_many, place) = (how_many.unwrap_or_default(), text(&place, "name"));
+                    said += &format!("  {date}, {place}, {how_many} seen: {notes}\n");
                 }
             }
         }
@@ -216,7 +243,12 @@ impl Notebook {
         for hit in found.hits {
             said += &format!("{} {}", hit.record_type, hit.id);
             for linked in &hit.linked {
-                said += &format!(", {} {}", linked.link_type(), linked.other());
+                // `->` for a link that leaves the hit, `<-` for one that enters it.
+                let way = match linked.direction {
+                    Direction::Out => "->",
+                    Direction::In => "<-",
+                };
+                said += &format!(", {} {way} {}", linked.link_type(), linked.other());
             }
             said += "\n";
         }
@@ -254,8 +286,9 @@ use graph::Place;
 use notebook::{Failure, Notebook};
 
 const HOW: &str = "bird <id> <name> <looks>
+describe <bird> <looks>
 place <id> <name>
-saw <bird> <place> <date> <notes>
+saw <bird> <place> <date> <how many> <notes>
 show <bird>
 find <words>";
 
@@ -275,6 +308,7 @@ fn main() -> ExitCode {
 }
 
 fn run(words: &[&str]) -> Result<String, Failure> {
+    // The records are in `kept`, and the search index beside it, in `kept.search`.
     let notebook = Notebook::open(&Place::Folder("notebook/kept".into()))?;
     let said = answer(&notebook, words);
     // Closed whatever was answered, before the program ends.
@@ -285,8 +319,11 @@ fn run(words: &[&str]) -> Result<String, Failure> {
 fn answer(notebook: &Notebook, words: &[&str]) -> Result<String, Failure> {
     match words {
         ["bird", id, name, looks] => notebook.add_bird(id, name, looks)?,
+        ["describe", bird, looks] => notebook.describe(bird, looks)?,
         ["place", id, name] => notebook.add_place(id, name)?,
-        ["saw", bird, place, date, notes] => notebook.saw(bird, place, date, notes)?,
+        ["saw", bird, place, date, how_many, notes] => {
+            notebook.saw(bird, place, date, how_many.parse()?, notes)?
+        }
         ["show", bird] => return notebook.show(bird),
         ["find", words] => return notebook.find(words),
         _ => return Err(HOW.into()),
@@ -304,27 +341,35 @@ cargo build
 The first build takes several minutes, nearly all of it RocksDB. Then:
 
 ```console
-$ cargo run -q -- bird robin "European robin" "Orange breast and face, brown back"
+$ cargo run -q -- bird robin "European robin" "Orange breast and face"
 kept
 $ cargo run -q -- place mill "The old mill"
 kept
-$ cargo run -q -- saw robin mill 2026-05-02 "Singing on the water wheel"
+$ cargo run -q -- saw robin mill 2026-05-02 2 "Singing on the water wheel"
 kept
-$ cargo run -q -- saw robin harbour 2026-05-03 "On a mooring post"
+$ cargo run -q -- saw robin harbour 2026-05-03 1 "On a mooring post"
 there is no Place 'harbour'
+$ cargo run -q -- saw robin mill 2026-05-04 0 "None today"
+Sighting.how_many cannot be 0: it goes from 1 to 100000
+$ cargo run -q -- describe robin "Orange breast and face, brown back"
+kept
 $ cargo run -q -- show robin
 European robin: Orange breast and face, brown back
-  2026-05-02, The old mill: Singing on the water wheel
+  2026-05-02, The old mill, 2 seen: Singing on the water wheel
 $ cargo run -q -- find "singing on a wheel"
-Sighting 2026-05-02-robin-mill, AT mill, OF robin
+Sighting 2026-05-02-robin-mill, AT -> mill, OF -> robin
 in the notebook: birds 1, sightings 1
-$ cargo run -q -- find "orange breast"
-Bird robin, OF 2026-05-02-robin-mill
+$ cargo run -q -- find "brown back"
+Bird robin, OF <- 2026-05-02-robin-mill
 in the notebook: birds 1, sightings 1
 ```
 
-The fourth is refused: the notebook holds no such place, so neither the sighting nor its links are kept. Each command is
+Two are refused, and nothing of either is kept: the notebook holds no such place, and the schema says how many a sighting
+may be of. Under `find`, `->` is a link that leaves the record found, and `<-` one that enters it. Each command is
 a run of its own, so what `show` and `find` answer was read from the disk.
+
+The folder `notebook` now holds two: `kept`, the records, and `kept.search`, the index `search` finds them by. Copy the
+first, while the program is not running, to keep a copy; the second is built again from it when it is missing.
 
 ## What each module does here
 
@@ -337,12 +382,19 @@ a run of its own, so what `show` and `find` answer was read from the disk.
 
 ## Making it yours
 
-1. Write your own schema file in place of `birds.yaml`, with `name` and types of your own, and change the name in both
-   places in `BIRDS`.
+1. Write your own schema file in place of `birds.yaml`, with `name` and types of your own, and change the file's name in
+   both places in `BIRDS`.
 2. Give `Identity::new` an id of your own. It is written into the store when it is made, and a store with another id is
    refused.
-3. Change the names of types and properties in `add_bird`, `add_place`, `saw` and `show`, and the links beside a hit
-   in `linked_types`.
+3. In `src/notebook.rs`, change the names of types and properties wherever they stand in quotes: in the functions that
+   write (`add_bird`, `describe`, `add_place`, `saw`), in `show`, in the counts under `find`, and in `linked_types`,
+   the links shown beside a hit. They are text, so the compiler does not find one you leave. A type the schema does not
+   have is refused when that line runs. A property it does not have is not refused: it is kept, no search finds it, and
+   the receipt `commit` answers names it in `undeclared`.
+4. In `src/main.rs`, change the commands, `HOW`, and the folder the records are kept in.
+
+To delete, a batch has `delete_record`, which takes the record's links with it, and `delete_link`. Both, and everything
+else a batch or a view can be asked, are in [interface 3](interfaces/03-read-view-and-write-batch.md#3-what-crosses).
 
 Changing the schema once there are records: raise its `version`. A store written under a newer version than the
 program's is refused, and left as it was.

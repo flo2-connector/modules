@@ -8,8 +8,9 @@ use graph::Place;
 use notebook::{Failure, Notebook};
 
 const HOW: &str = "bird <id> <name> <looks>
+describe <bird> <looks>
 place <id> <name>
-saw <bird> <place> <date> <notes>
+saw <bird> <place> <date> <how many> <notes>
 show <bird>
 find <words>";
 
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
 }
 
 fn run(words: &[&str]) -> Result<String, Failure> {
+    // The records are in `kept`, and the search index beside it, in `kept.search`.
     let notebook = Notebook::open(&Place::Folder("notebook/kept".into()))?;
     let said = answer(&notebook, words);
     // Closed whatever was answered, before the program ends.
@@ -39,8 +41,11 @@ fn run(words: &[&str]) -> Result<String, Failure> {
 fn answer(notebook: &Notebook, words: &[&str]) -> Result<String, Failure> {
     match words {
         ["bird", id, name, looks] => notebook.add_bird(id, name, looks)?,
+        ["describe", bird, looks] => notebook.describe(bird, looks)?,
         ["place", id, name] => notebook.add_place(id, name)?,
-        ["saw", bird, place, date, notes] => notebook.saw(bird, place, date, notes)?,
+        ["saw", bird, place, date, how_many, notes] => {
+            notebook.saw(bird, place, date, how_many.parse()?, notes)?
+        }
         ["show", bird] => return notebook.show(bird),
         ["find", words] => return notebook.find(words),
         _ => return Err(HOW.into()),

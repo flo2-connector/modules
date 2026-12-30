@@ -9,14 +9,14 @@ use graph::{
     WriterFacts, props,
 };
 use search::{IndexPlace, Search};
-use views::{Count, Views};
+use views::{Count, Direction, Views};
 
 pub type Failure = Box<dyn Error>;
 
 /// `schema` reads the program's own types, once.
 static BIRDS: LazyLock<Schema> = LazyLock::new(|| {
     let file = ("birds.yaml", include_str!("../birds.yaml"));
-    Schema::read(&[file], &schema::Settings::default()).expect("birds.yaml is a schema")
+    Schema::read(&[file], &schema::Settings::default()).expect("the schema reads")
 });
 
 pub struct Notebook {
@@ -83,11 +83,24 @@ impl Notebook {
         self.write(|batch| batch.put_record("Place", id, place, Expect::New).map(drop))
     }
 
+    /// Change one property of a bird that is there. The others stay as they are.
+    pub fn describe(&self, id: &str, looks: &str) -> Result<(), Failure> {
+        let set = props! { "looks" => looks };
+        self.write(|batch| batch.change_record("Bird", id, set, &[]).map(drop))
+    }
+
     /// One sighting: a record and its two links. A bird or a place the notebook does not hold is refused by `graph`,
     /// and the sighting is not kept either.
-    pub fn saw(&self, bird: &str, place: &str, date: &str, notes: &str) -> Result<(), Failure> {
+    pub fn saw(
+        &self,
+        bird: &str,
+        place: &str,
+        date: &str,
+        how_many: i64,
+        notes: &str,
+    ) -> Result<(), Failure> {
         let id = format!("{date}-{bird}-{place}");
-        let sighting = props! { "date" => date, "notes" => notes };
+        let sighting = props! { "date" => date, "how_many" => how_many, "notes" => notes };
         self.write(|batch| {
             batch.put_record("Sighting", &id, sighting, Expect::New)?;
             batch.put_link("OF", "Sighting", &id, "Bird", bird, Properties::new())?;
@@ -111,7 +124,9 @@ impl Notebook {
             for place in view.links_out(&sighting, Some("AT"))? {
                 if let Some(place) = view.record("Place", &place?.to)? {
                     let (date, notes) = (text(&seen, "date"), text(&seen, "notes"));
-                    said += &format!("  {date}, {}: {notes}\n", text(&place, "name"));
+                    let how_many = seen.properties.get("how_many").and_then(|n| n.as_i64());
+                    let (how_many, place) = (how_many.unwrap_or_default(), text(&place, "name"));
+                    said += &format!("  {date}, {place}, {how_many} seen: {notes}\n");
                 }
             }
         }
@@ -126,7 +141,12 @@ impl Notebook {
         for hit in found.hits {
             said += &format!("{} {}", hit.record_type, hit.id);
             for linked in &hit.linked {
-                said += &format!(", {} {}", linked.link_type(), linked.other());
+                // `->` for a link that leaves the hit, `<-` for one that enters it.
+                let way = match linked.direction {
+                    Direction::Out => "->",
+                    Direction::In => "<-",
+                };
+                said += &format!(", {} {way} {}", linked.link_type(), linked.other());
             }
             said += "\n";
         }

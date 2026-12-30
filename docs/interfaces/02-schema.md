@@ -45,7 +45,7 @@ YAML, with everything under one key, `schema`.
 | a property | `type` (needed), `required`, `indexed`, `fulltext`, `default`, `values`, `range`, `description`, `node_ref`, `twin_of` (`edge`, `names`, `type_property`, `outlives_target`, `strays_become`) |
 
 A property's `type` is one of `string`, `int`, `float`, `bool`, `datetime` (held as text), `enum` (one of `values`) and
-`list:string`.
+`list:string`. `values` is a list, as `[low, high]`, and `range` is the least and the most allowed, as `[1, 9]`.
 
 **Which keys are here.** Those `schema` or a module above it in this repository acts on, and `description`. A program may use
 more: it names them for each of the four places, and their values are kept as written, beside the definition they stand
