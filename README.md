@@ -25,7 +25,11 @@ program lists the two apart. No helper's code is kept here.
 
 ## Using a built-in module
 
-Name it at a full commit id:
+**To start a program of your own**, follow [this page](docs/a-program-of-your-own.md): from an empty folder to records
+kept on the disk, read back and found by their words, with types of your own. The program it builds is in
+[`example/`](example).
+
+Name a module at a full commit id:
 
 ```toml
 [dependencies]
@@ -42,6 +46,7 @@ RocksDB's C++ compile. Each module ships a stand-in where it can be stood in for
 ```sh
 cargo test --workspace                 # without RocksDB: quick
 cargo test --workspace --all-features  # with it: the first build is slow
+cargo test --manifest-path example/Cargo.toml  # the example program, a project of its own, with RocksDB
 ```
 
 [AGENTS.md](AGENTS.md) holds the rules, for people and for coding agents.

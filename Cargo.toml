@@ -3,6 +3,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "checks"]
+# The example program is a project of its own, with its own lock, as a program outside this repository is.
+exclude = ["example"]
 
 [workspace.package]
 edition = "2024"
