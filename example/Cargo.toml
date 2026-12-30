@@ -1,0 +1,11 @@
+[package]
+name = "bird-notebook"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+schema = { path = "../crates/schema" }
+graph = { path = "../crates/graph", features = ["rocksdb"] }
+views = { path = "../crates/views" }
+search = { path = "../crates/search" }

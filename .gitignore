@@ -1,2 +1,4 @@
 /target
+/example/target
+/example/notebook
 __pycache__/

@@ -1,0 +1,20 @@
+# What a bird notebook keeps: birds, places, and each time a bird was seen somewhere.
+schema:
+  name: birds
+  version: 1
+  node_types:
+    Bird:
+      properties:
+        name: { type: string, required: true, fulltext: true }
+        looks: { type: string, fulltext: true }
+    Place:
+      properties:
+        name: { type: string, required: true, fulltext: true }
+    Sighting:
+      properties:
+        date: { type: string, required: true }
+        how_many: { type: int, required: true, range: [1, 100000] }
+        notes: { type: string, fulltext: true }
+  edge_types:
+    OF: { from: Sighting, to: Bird }
+    AT: { from: Sighting, to: Place }

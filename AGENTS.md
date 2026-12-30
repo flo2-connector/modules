@@ -18,6 +18,10 @@ takes the module, so read this first.
   for the modules above. `checks/tests/tested_alone.rs` lists every module and holds each to it.
 - **One source.** Once a program takes a module from here, that program keeps no copy of it.
 
+- **The example program** (`example/`) is no module. It shows somebody new how a program is made of them, and it takes the
+  modules as any outside program does: a project of its own, with its own lock, using only what the interface documents
+  offer. It is about neither a design nor any other program built from the modules, and stays small.
+
 ## Before and after a change
 
 1. Read the module's design first. It is a small design on flo2.io, reached through the flo2 connector: what the
@@ -38,6 +42,10 @@ takes the module, so read this first.
   a program.
 - **A change that breaks a caller says so** in the pull request: which name, and what a caller does instead. The module's
   version goes up with it.
+- **The page says what the example does.** The files and commands on
+  [docs/a-program-of-your-own.md](docs/a-program-of-your-own.md) are held to `example/` word for word
+  (`example/tests/what_the_page_shows.rs`): change the two together. A change to a module that the example does not
+  survive breaks a caller, and says so.
 - If a check refuses a change, raise it. Do not weaken the check.
 - This repository is public. Nothing of a private program goes in it: no name, no code, no data.
 - Commit ids here are the ordinary SHA-1 kind on purpose: cargo cannot take a crate from a repository on SHA-256
