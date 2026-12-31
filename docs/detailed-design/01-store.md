@@ -196,7 +196,11 @@ is the in-memory scan wrapped by `Scan::over`. Interface 1, section 3, says what
 
 ### Close, copy while open, memory limit
 
-- **Close** flushes and drops the database; it answers when everything committed is on disk.
+- **Close** flushes and drops the database; it answers when everything committed is on disk. Every key space is written
+  out in one step (since 2026-12-31; `rocks.rs`, `write_out`). One after another, each waited by itself for its table
+  file, for the folder and for the list of files: 34 waits for a design with a little written in each of its nine key
+  spaces, against 10 in one step. A program told to stop gives its closes a limited time, and on a slow disk 34 waits
+  were more than it gave.
 - **Copy while open** is a RocksDB checkpoint into the empty place: hard links where the place is on the same
   disk, copies where not. It answers with the commit number the copy holds. The in-memory backend refuses it. A
   commit waits while a copy is taken, and a view does not. Of a store opened for reading only, RocksDB's checkpoint
@@ -212,7 +216,18 @@ is the in-memory scan wrapped by `Scan::over`. Interface 1, section 3, says what
   budget. RocksDB itself writes out only the store that is being written to, so what every other open store holds
   stays. Each commit therefore asks first, across every store open for writing in the process: from three quarters of
   the share the stores that hold the most are written out in the background, and over the share the commit waits while
-  they are, each once. A store being closed waits for whoever is making room, so a closed store is let go.
+  they are, each once. A store being closed waits for whoever is making room, so a closed store is let go. A store
+  written out here is written out in one step too.
+- **One step needs RocksDB's atomic flush, set for the whole store** (2026-12-31). It then also holds for what RocksDB
+  writes out by itself: when one key space's buffer is full, every key space goes with it. RocksDB can do it for one
+  flush alone (`force_atomic_flush`), which its Rust crate does not offer. What it costs was measured, old and new three
+  times each on one machine. With 64 stores written in turn under the shared budget, the slowest commit took 9 to 13 ms
+  where it had taken 1.0 to 1.4 s, all 64 closed in 1.2 to 1.6 s where they had taken 4.4 to 5.7, and the memory in use
+  peaked at the same number. 200,000 records loaded in one go took 2.0 s for 2.25 and left about 110 table files for 24;
+  opened again they were 9 for 13 within a tenth of a second or so. Reads by key took 1.3 s for 1.0 while RocksDB was
+  putting them together, and as long as before or a little less after that. The version before reads
+  the files, and this one reads its: a store handed to and fro between the two 18 times, a third of them ended by a kill, held every
+  commit.
 
 ## 4. Choices
 
@@ -294,6 +309,7 @@ the commit number is in the same batch.
 **Tests of this design's own choices:**
 
 - a view held across a range delete still reads the old values, under the RocksDB version used (choice C4);
+- a close writes every key space out in one step, read from RocksDB's own log (RocksDB only);
 - a view sent to another thread and held after every other handle is dropped still reads correctly (the
   `self_cell` value of section 3);
 - the commit number has no gaps over many commits, and a batch that changes nothing leaves it as it was (C2);
