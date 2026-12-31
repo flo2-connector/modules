@@ -208,14 +208,21 @@ fn make_room() {
         }
         let mut how = FlushOptions::default();
         how.set_wait(wait);
-        for name in std::iter::once(RESERVED).chain(names.iter().map(String::as_str)) {
-            if let Some(cf) = db.cf_handle(name) {
-                // A disk that fails here fails the commit that follows, which says so.
-                let _ = db.flush_cf_opt(cf, &how);
-            }
-        }
+        // A disk that fails here fails the commit that follows, which says so.
+        let _ = write_out(db, names, &how);
         leaving += all - already;
     }
+}
+
+/// Write every key space's buffer out to table files, all in one step. One after another each key space waits for the
+/// disk by itself, for its table file, the folder and the list of files: 34 waits for a store with nine key spaces, and
+/// 10 in one step (2026-12-31). One step needs RocksDB's atomic flush, which [`RocksStore::open`] turns on.
+fn write_out(db: &DB, column_families: &[String], how: &FlushOptions) -> Result<(), StoreError> {
+    let all = std::iter::once(RESERVED)
+        .chain(column_families.iter().map(String::as_str))
+        .map(|name| handle(db, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    db.flush_cfs_opt(&all, how).map_err(storage)
 }
 
 /// A key space's options, all drawing on the one budget, tuned by how it is read (choice C5). `None` is the
@@ -456,6 +463,8 @@ impl RocksStore {
         let mut options = Options::default();
         options.set_write_buffer_manager(&budget.write_buffers);
         options.set_max_open_files(MAX_OPEN_FILES_PER_STORE);
+        // A store's key spaces are written out together, never one by one (`write_out`).
+        options.set_atomic_flush(true);
         let opened = match mode {
             OpenMode::MakeNew => {
                 options.create_if_missing(true);
@@ -640,11 +649,7 @@ impl RocksStore {
         if !self.read_only {
             let _one_at_a_time = lock(&self.commit_lock);
             self.db.flush_wal(true).map_err(storage)?;
-            for name in
-                std::iter::once(RESERVED).chain(self.column_families.iter().map(String::as_str))
-            {
-                self.db.flush_cf(handle(&self.db, name)?).map_err(storage)?;
-            }
+            write_out(&self.db, &self.column_families, &FlushOptions::default())?;
         }
         Ok(())
     }
@@ -1084,6 +1089,61 @@ mod tests {
             ),
             "{refused:?}"
         );
+    }
+
+    /// A close writes every key space out in one step, so it waits for the folder and the list of files once, not once
+    /// for each key space. Until 2026-12-31 it wrote them out one after another, 34 waits for a design, and on a slow
+    /// disk a program told to stop was gone before its stores were closed. Read from RocksDB's own log, which numbers each
+    /// piece of work it does on the disk.
+    #[test]
+    fn a_close_writes_every_key_space_out_in_one_step() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = folder.path().join("store");
+        let names: Vec<String> = (0..8).map(|n| format!("space{n}")).collect();
+        let spaces: Vec<KeySpace> = names
+            .iter()
+            .map(|name| KeySpace::new(name, ReadBy::KeyOrder))
+            .collect();
+        let at = Place::Folder(place.clone());
+        let store = Store::open(&at, &spaces, OpenMode::MakeNew).expect("a new store");
+        let mut batch = Batch::new();
+        for name in &names {
+            batch.put(name, "key", "value");
+        }
+        store.commit(batch).expect("committed");
+        let written_out = || -> Vec<String> {
+            std::fs::read_to_string(place.join("LOG"))
+                .expect("RocksDB's log")
+                .lines()
+                .filter(|line| line.contains(r#""event": "flush_started""#))
+                .map(|line| {
+                    let job = line.split(r#""job": "#).nth(1).expect("a job number");
+                    job.split(',').next().expect("its digits").to_string()
+                })
+                .collect()
+        };
+        assert_eq!(
+            written_out(),
+            Vec::<String>::new(),
+            "nothing before the close"
+        );
+        store.close().expect("closed");
+        let jobs = written_out();
+        assert_eq!(
+            jobs.len(),
+            9,
+            "each key space, and the store's own: {jobs:?}"
+        );
+        assert!(
+            jobs.iter().all(|job| *job == jobs[0]),
+            "in one step: {jobs:?}"
+        );
+        let again = Store::open(&at, &spaces, OpenMode::OpenExisting).expect("opened again");
+        let view = again.view().expect("a view");
+        for name in &names {
+            let kept = view.get(name, b"key").expect("read");
+            assert_eq!(kept.as_deref(), Some(&b"value"[..]), "{name}");
+        }
     }
 
     /// What a program killed while it made a store leaves: the mark, and RocksDB's files with these column families.
