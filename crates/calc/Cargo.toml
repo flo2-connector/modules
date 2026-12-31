@@ -1,0 +1,22 @@
+[package]
+name = "calc"
+# Its own version: each module moves at its own pace.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Works out a calculation exactly, with its units, shows its formula and working, and writes it as text that can be run again"
+
+[dependencies]
+# Whole numbers of any size. Every value is a fraction of two of them, so nothing is lost to a binary fraction.
+num-bigint = "0.5"
+num-integer = "0.1"
+num-traits = "0.2"
+# The steps of a calculation come in as JSON, and the kept text is JSON.
+serde_json = "1"
+# The kept text holds the SHA-256 of the rest of it.
+sha2 = "0.11"
+
+[lints]
+workspace = true

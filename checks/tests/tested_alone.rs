@@ -93,6 +93,14 @@ const ALONE: &[Alone] = &[
         tests: &[],
         not_asked: &[],
     },
+    Alone {
+        module: "calc",
+        joins: &[],
+        through_a_join: &[],
+        joining_file: None,
+        tests: &[],
+        not_asked: &[],
+    },
     // On `store`'s stand-in, through `Design::from_store`. Opening a design by its place opens the real store, and
     // `into_store` hands the real store back; `tests/the_real_store.rs` and the runs on RocksDB hold those.
     Alone {
