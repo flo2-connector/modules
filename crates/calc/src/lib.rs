@@ -3,7 +3,7 @@
 //!
 //! It keeps [interface 19](../../../docs/interfaces/19-a-calculation.md) (a calculation). It uses no other module, reads
 //! no file, no clock and no setting, and knows nothing of what a calculation is for. How it works is in
-//! `docs/detailed-design/06-calc.md`.
+//! `docs/detailed-design/16-calc.md`.
 //!
 //! ```
 //! use calc::{Bounds, Calculation, Formula, Input, Source};

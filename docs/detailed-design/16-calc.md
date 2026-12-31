@@ -1,4 +1,4 @@
-# Detailed design 6: `calc`
+# Detailed design 16: `calc`
 
 How `calc` keeps [interface 19](../interfaces/19-a-calculation.md) (a calculation). It uses no other module.
 

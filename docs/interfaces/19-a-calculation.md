@@ -1,7 +1,7 @@
 # Interface 19: a calculation
 
 It says everything that crosses the boundary of `calc`, and the rules that hold there. How `calc` keeps them is in
-[detailed design 6](../detailed-design/06-calc.md).
+[detailed design 16](../detailed-design/16-calc.md).
 
 `calc` works out a calculation exactly, with its units. It shows the formula and the working, and writes the calculation
 as text that can be run again. It holds the everyday part of the calculator
