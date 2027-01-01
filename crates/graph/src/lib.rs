@@ -63,6 +63,7 @@ mod clean;
 mod days;
 mod hash;
 mod held;
+mod last_writer;
 mod layout;
 mod open;
 mod refused;
@@ -93,6 +94,7 @@ pub use changes::{
 };
 pub use clean::{SanitizeReport, sanitize_text};
 pub use hash::content_hash;
+pub use last_writer::LastWriter;
 pub use layout::key_spaces;
 pub use open::{Design, Identity};
 pub use refused::{Reason, Refused, Words, plain_words};

@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+use crate::last_writer::{self, LastWriter};
 use crate::{GraphError, Properties};
 
 /// The reserved name of a record's creation time. A caller's write naming it is refused (interface 3, rule 9).
@@ -168,7 +169,8 @@ const HAS_CHANGED: u8 = 0b0_0100;
 const HAS_WORDS: u8 = 0b0_1000;
 const HAS_ANSWERED: u8 = 0b1_0000;
 
-/// A record's stored value: its stamps, then its properties as one MessagePack map.
+/// A record's stored value: its stamps, then its properties as one MessagePack map, then who wrote it last where
+/// anybody is known ([`last_writer`]).
 ///
 /// The stamps are one byte of flags (imported; a creation time follows; a change time follows; a words time
 /// follows; an answer time follows), then each time present, in that order, as a 2-byte length, high byte first,
@@ -176,6 +178,7 @@ const HAS_ANSWERED: u8 = 0b1_0000;
 pub(crate) fn encode_record(
     stamps: &Stamps,
     properties: &Properties,
+    writer: &LastWriter,
 ) -> Result<Vec<u8>, GraphError> {
     let mut out = Vec::with_capacity(64);
     let mut flags = 0u8;
@@ -209,6 +212,7 @@ pub(crate) fn encode_record(
     }
     rmp_serde::encode::write(&mut out, properties)
         .map_err(|e| GraphError::Storage(format!("a record's properties do not write: {e}")))?;
+    last_writer::encode_after(&mut out, writer)?;
     Ok(out)
 }
 
@@ -259,16 +263,28 @@ pub(crate) fn decode_record(bytes: &[u8]) -> Result<(Stamps, Properties), GraphE
     Ok((stamps, decode_properties(rest)?))
 }
 
-/// A link's stored value, or a record's after its stamps: one MessagePack map.
+/// Who a record's stored value says wrote it last.
+pub(crate) fn decode_record_writer(bytes: &[u8]) -> Result<LastWriter, GraphError> {
+    let (_, rest) = decode_stamps(bytes)?;
+    last_writer::decode_after(rest)
+}
+
+/// The properties a link's stored value begins with, or a record's after its stamps: one MessagePack map. What follows
+/// it is not read.
 pub(crate) fn decode_properties(bytes: &[u8]) -> Result<Properties, GraphError> {
     rmp_serde::from_slice(bytes)
         .map_err(|e| GraphError::Storage(format!("stored properties do not read: {e}")))
 }
 
-/// A link's stored value.
-pub(crate) fn encode_properties(properties: &Properties) -> Result<Vec<u8>, GraphError> {
-    rmp_serde::to_vec(properties)
-        .map_err(|e| GraphError::Storage(format!("a link's properties do not write: {e}")))
+/// A link's stored value: its properties as one MessagePack map, then who wrote it last where anybody is known.
+pub(crate) fn encode_link(
+    properties: &Properties,
+    writer: &LastWriter,
+) -> Result<Vec<u8>, GraphError> {
+    let mut out = rmp_serde::to_vec(properties)
+        .map_err(|e| GraphError::Storage(format!("a link's properties do not write: {e}")))?;
+    last_writer::encode_after(&mut out, writer)?;
+    Ok(out)
 }
 
 /// Whether a record's words differ between two property maps: the values of its type's full-text properties, as
@@ -421,7 +437,7 @@ mod tests {
                 answered,
                 origin,
             };
-            let bytes = encode_record(&stamps, &props).unwrap();
+            let bytes = encode_record(&stamps, &props, &LastWriter::unknown()).unwrap();
             assert_eq!(decode_record(&bytes).unwrap(), (stamps, props.clone()));
         }
     }
@@ -457,7 +473,10 @@ mod tests {
             }
         );
         // With neither newer time the value is byte for byte what it was.
-        assert_eq!(encode_record(&stamps, &props).unwrap(), before);
+        assert_eq!(
+            encode_record(&stamps, &props, &LastWriter::unknown()).unwrap(),
+            before
+        );
     }
 
     #[test]
@@ -472,11 +491,17 @@ mod tests {
             answered: None,
             origin: StampOrigin::Written,
         };
-        let neither = encode_record(&stamps, &props).unwrap().len();
+        let neither = encode_record(&stamps, &props, &LastWriter::unknown())
+            .unwrap()
+            .len();
         stamps.words = Some(time.clone());
-        let one = encode_record(&stamps, &props).unwrap().len();
+        let one = encode_record(&stamps, &props, &LastWriter::unknown())
+            .unwrap()
+            .len();
         stamps.answered = Some(time);
-        let both = encode_record(&stamps, &props).unwrap().len();
+        let both = encode_record(&stamps, &props, &LastWriter::unknown())
+            .unwrap()
+            .len();
         assert_eq!((one - neither, both - one), (29, 29));
     }
 

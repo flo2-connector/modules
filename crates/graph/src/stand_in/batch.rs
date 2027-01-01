@@ -11,6 +11,7 @@
 //! - the records named, the undeclared properties met, and marks;
 //! - **the times**: a record's created, changed, words and answer time, given by the same functions from the design's
 //!   clock ([`StandInDesign::set_clock`]), the words and the answer time later than every one the design holds;
+//! - **who wrote it last**: of each record and link, by the same function;
 //! - **an import's batch** ([`StandInDesign::import_batch`]): what the schema faults listed and not written, unless the
 //!   batch keeps it; a property naming nothing and a link of a record to itself kept and named; a link with an end
 //!   nobody holds skipped and named; the times a file brings kept, and marked imported; only the rules registered to
@@ -35,11 +36,12 @@ use schema::{End, Refusal, RefusalKind};
 use super::design::{Key, OneWriter, Said, StandInDesign, entries, key_of};
 use super::{Contents, StandInReader};
 use crate::batch::{
-    ImportFault, ImportReport, ImportWrite, Importing, Mark, Receipt, WriteOutcome,
+    Brought, ImportFault, ImportReport, ImportWrite, Importing, Mark, Receipt, WriteOutcome,
 };
 use crate::beside::Beside;
 use crate::changes::{Change, Changes, ConsumerId, DerivedState, links_before_their_records};
 use crate::checks::{self, text_of};
+use crate::last_writer::{self, LastWriter};
 use crate::layout::Layout;
 use crate::rules::{Fields, LinkPut, RecordPut, Written};
 use crate::stamps::{self, Stamps};
@@ -55,6 +57,8 @@ use crate::{Reason, Settings};
 enum Undo {
     Record((String, String), Option<(Properties, Stamps)>),
     Link((String, String, String), Option<Properties>),
+    RecordWriter((String, String), Option<LastWriter>),
+    LinkWriter((String, String, String), Option<LastWriter>),
 }
 
 /// Whether a link is written by the caller, of its own or as a file states it, or by the batch itself: as a paired
@@ -237,6 +241,25 @@ impl StandInBatch {
         self.undo.push(Undo::Record(key, before));
     }
 
+    /// Hold who a record was last written for; nobody known is held as nothing.
+    fn set_record_writer(&mut self, key: (String, String), writer: LastWriter) {
+        let writers = &mut self.contents().record_writers;
+        let before = match writer.is_unknown() {
+            true => writers.remove(&key),
+            false => writers.insert(key.clone(), writer),
+        };
+        self.undo.push(Undo::RecordWriter(key, before));
+    }
+
+    fn set_link_writer(&mut self, key: (String, String, String), writer: LastWriter) {
+        let writers = &mut self.contents().link_writers;
+        let before = match writer.is_unknown() {
+            true => writers.remove(&key),
+            false => writers.insert(key.clone(), writer),
+        };
+        self.undo.push(Undo::LinkWriter(key, before));
+    }
+
     fn set_link(&mut self, key: (String, String, String), held: Option<Properties>) {
         let links = &mut self.contents().links;
         let before = match held {
@@ -290,7 +313,7 @@ impl StandInBatch {
         id: &str,
         mut properties: Properties,
         expect: Expect,
-        from_a_file: Option<Option<ImportedTimes>>,
+        from_a_file: Option<Brought>,
     ) -> Result<Option<WriteOutcome>, GraphError> {
         let layout = self.layout;
         let settings = &layout.settings;
@@ -396,7 +419,7 @@ impl StandInBatch {
         &mut self,
         record: &Record,
         old: Option<&(Properties, Stamps)>,
-        from_a_file: Option<Option<ImportedTimes>>,
+        from_a_file: Option<Brought>,
     ) {
         let changed = old.is_none_or(|(before, _)| *before != record.properties);
         let old_stamps = old.map(|(_, stamps)| stamps);
@@ -411,8 +434,10 @@ impl StandInBatch {
                     &record.properties,
                 )
             });
-        let stamps = if self.is_import() && (from_a_file.is_some() || old.is_some()) {
-            let mut times = from_a_file.flatten();
+        let as_imported = self.is_import() && (from_a_file.is_some() || old.is_some());
+        let Brought { times, writer } = from_a_file.unwrap_or_default();
+        let stamps = if as_imported {
+            let mut times = times;
             if let Some(times) = times.as_mut().filter(|_| !keeps_later) {
                 (times.words, times.answered) = (None, None);
             }
@@ -436,10 +461,18 @@ impl StandInBatch {
                 (keeps_later && (old.is_none() || words_changed)).then(|| self.a_later_time(&now));
             stamps::stamps_for_write(old_stamps, changed, &now, words)
         };
-        if !changed && old_stamps == Some(&stamps) {
+        if !changed && old_stamps == Some(&stamps) && writer.is_none() {
             return;
         }
         let key = (record.record_type.clone(), record.id.clone());
+        let writer = last_writer::after_a_write(
+            self.layout.settings.last_writer,
+            self.now.held.record_writers.get(&key).cloned(),
+            changed,
+            &self.facts,
+            as_imported.then_some(writer.as_ref()),
+        );
+        self.set_record_writer(key.clone(), writer);
         self.set_record(key.clone(), Some((record.properties.clone(), stamps)));
         self.touch(Key::Record(key));
     }
@@ -481,6 +514,7 @@ impl StandInBatch {
                 [to_type, to],
                 Properties::new(),
                 Origin::Itself,
+                None,
             )?;
         }
         Ok(())
@@ -502,6 +536,7 @@ impl StandInBatch {
         }
         let key = (record_type.to_string(), id.to_string());
         self.set_record(key.clone(), None);
+        self.set_record_writer(key.clone(), LastWriter::unknown());
         self.touch(Key::Record(key.clone()));
         self.after_write(&Written::RecordDeleted { record })?;
         self.named.push(key);
@@ -517,6 +552,7 @@ impl StandInBatch {
         [to_type, to]: [&str; 2],
         mut properties: Properties,
         origin: Origin,
+        brought: Option<&LastWriter>,
     ) -> Result<Option<WriteOutcome>, GraphError> {
         let layout = self.layout;
         let settings = &layout.settings;
@@ -619,7 +655,19 @@ impl StandInBatch {
             };
             rules.before_link_put(self, &put, self.is_import())?;
         }
-        if existing.as_ref() != Some(&link.properties) {
+        let changed = existing.as_ref() != Some(&link.properties);
+        if changed || brought.is_some() {
+            let as_imported = self.is_import() && (origin != Origin::Direct || existing.is_some());
+            let writer = last_writer::after_a_write(
+                self.layout.settings.last_writer,
+                self.now.held.link_writers.get(&key).cloned(),
+                changed,
+                &self.facts,
+                as_imported.then_some(brought),
+            );
+            self.set_link_writer(key.clone(), writer);
+        }
+        if changed {
             self.set_link(key, Some(link.properties.clone()));
         }
         let undeclared = report.undeclared;
@@ -675,6 +723,7 @@ impl StandInBatch {
                 rules.before_link_delete(self, &link, self.is_import())?;
             }
         }
+        self.set_link_writer(key.clone(), LastWriter::unknown());
         self.set_link(key, None);
         if origin == Origin::Direct {
             self.after_write(&Written::LinkDeleted { link })?;
@@ -775,7 +824,7 @@ impl Writer for StandInBatch {
     ) -> Result<WriteOutcome, GraphError> {
         self.whole(|b| {
             let (from, to) = ([from_type, from], [to_type, to]);
-            b.put_a_link(link_type, from, to, properties, Origin::Direct)
+            b.put_a_link(link_type, from, to, properties, Origin::Direct, None)
                 .map(Option::unwrap_or_default)
         })
     }
@@ -813,6 +862,18 @@ impl Writer for StandInBatch {
                 Some(Undo::Record(key, None)) => drop(contents.records.remove(&key)),
                 Some(Undo::Link(key, Some(held))) => drop(contents.links.insert(key, held)),
                 Some(Undo::Link(key, None)) => drop(contents.links.remove(&key)),
+                Some(Undo::RecordWriter(key, before)) => {
+                    match before {
+                        Some(writer) => contents.record_writers.insert(key, writer),
+                        None => contents.record_writers.remove(&key),
+                    };
+                }
+                Some(Undo::LinkWriter(key, before)) => {
+                    match before {
+                        Some(writer) => contents.link_writers.insert(key, writer),
+                        None => contents.link_writers.remove(&key),
+                    };
+                }
                 None => break,
             }
         }
@@ -838,10 +899,12 @@ impl ImportWriter for StandInBatch {
         id: &str,
         properties: Properties,
         times: Option<ImportedTimes>,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError> {
         self.an_import("putting an imported record")?;
+        let brought = Brought { times, writer };
         self.whole(|b| {
-            b.put_a_record(record_type, id, properties, Expect::Either, Some(times))
+            b.put_a_record(record_type, id, properties, Expect::Either, Some(brought))
                 .map(|written| written.map_or(ImportWrite::Faulted, ImportWrite::Written))
         })
     }
@@ -854,6 +917,7 @@ impl ImportWriter for StandInBatch {
         to_type: &str,
         to: &str,
         properties: Properties,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError> {
         self.an_import("putting an imported link")?;
         self.whole(|b| {
@@ -866,8 +930,15 @@ impl ImportWriter for StandInBatch {
                 }
             }
             let (from, to) = ([from_type, from], [to_type, to]);
-            b.put_a_link(link_type, from, to, properties, Origin::FromAFile)
-                .map(|written| written.map_or(ImportWrite::Faulted, ImportWrite::Written))
+            b.put_a_link(
+                link_type,
+                from,
+                to,
+                properties,
+                Origin::FromAFile,
+                writer.as_ref(),
+            )
+            .map(|written| written.map_or(ImportWrite::Faulted, ImportWrite::Written))
         })
     }
 
@@ -929,6 +1000,19 @@ impl Reader for StandInBatch {
 
     fn stamps(&self, record_type: &str, id: &str) -> Result<Option<Stamps>, GraphError> {
         self.now.stamps(record_type, id)
+    }
+
+    fn record_writer(&self, record_type: &str, id: &str) -> Result<Option<LastWriter>, GraphError> {
+        self.now.record_writer(record_type, id)
+    }
+
+    fn link_writer(
+        &self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.now.link_writer(link_type, from, to)
     }
 
     fn content_hash(&self, record_type: &str, id: &str) -> Result<Option<String>, GraphError> {

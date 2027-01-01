@@ -45,13 +45,17 @@ pub struct Settings {
     /// Whether a record keeps two times beside when it was made and last changed: when its words last changed, and when
     /// it last answered ([`crate::Batch::mark_answered`]).
     pub later_times: bool,
+    /// Whether each record and link keeps who it was last written for and through which agent
+    /// ([`LastWriter`](crate::LastWriter)).
+    pub last_writer: bool,
 }
 
 /// The three reserved names of a program that keeps no later times.
 const FIRST_NAMES: [&str; 3] = [STAMP_CREATED, STAMP_CHANGED, STAMP_SEAL];
 
 impl Settings {
-    /// The plainest settings for a schema: plain words, a version for each file, no number widened and no later times.
+    /// The plainest settings for a schema: plain words, a version for each file, no number widened, no later times
+    /// and nobody named as the last writer.
     pub fn new(schema: &'static Schema) -> Self {
         Settings {
             schema,
@@ -59,6 +63,7 @@ impl Settings {
             versions: Versions::EachFile,
             widen_whole_numbers: false,
             later_times: false,
+            last_writer: false,
         }
     }
 

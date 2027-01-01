@@ -221,13 +221,13 @@ fn random_write(b: &mut graph::Batch, numbers: &mut Numbers) {
 fn imported_writes(b: &mut graph::Batch, numbers: &mut Numbers) -> u64 {
     let name = |n: u64| format!("rec:{n}");
     let (x, y) = (name(numbers.below(10)), name(numbers.below(10)));
-    let _ = b.put_imported_record("Recipe", &x, recipe(&x), None);
+    let _ = b.put_imported_record("Recipe", &x, recipe(&x), None, None);
     let mut skipped = 0;
     for to in [y, "rec:nobody-holds".to_string()] {
         if to == x {
             continue;
         }
-        let put = b.put_imported_link("NEEDS", "Recipe", &x, "Recipe", &to, props! {});
+        let put = b.put_imported_link("NEEDS", "Recipe", &x, "Recipe", &to, props! {}, None);
         if matches!(put, Ok(ImportWrite::Skipped)) {
             skipped += 1;
         }
@@ -645,7 +645,7 @@ fn a_list_over_the_limit_is_handed_on_as_everything_may_have_changed(backend: Ba
         .unwrap();
     for i in 0..=graph::LIST_LIMIT {
         let id = format!("rec:{i:05}");
-        b.put_imported_record("Recipe", &id, recipe(&id), None)
+        b.put_imported_record("Recipe", &id, recipe(&id), None, None)
             .unwrap();
     }
     let receipt = b.commit().unwrap();

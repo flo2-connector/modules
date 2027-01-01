@@ -85,6 +85,7 @@ These are the trait `Reader`.
 | Records by an indexed property | a type, a property, a value | a stream |
 | Whether one record's indexed property holds a value | its type and id, the property, the value | yes or no; a view reads one key |
 | A record's times | its type and id | when it was created and last changed, and whether those were written here or came with an import; and the two later times, where the program keeps them (rule 9) |
+| Who a record or a link was last written for | its type and id; a link's type and both ends | the id of who it was for, the agent acting for them, and whether a file said so; "nobody known"; or "absent" (rule 16) |
 | A record's content hash | its type and id | the hash of its properties, or "absent" |
 | The full-text properties of a type, and the full-text mark | the type; nothing | handed on from `schema` |
 | A record in full | its type and id | the record, with what the read rules add (interface 4) |
@@ -171,6 +172,17 @@ the design's id, and the report of what it met. A batch opened for an ordinary w
     store holds the version it is written under, and beside it the one it was made under. Told the first again, the store
     holds what it held before. `graph` raises it for nobody and does not ask what the design holds: a program whose later
     version brings a record type says it when it first lets a design hold one.
+16. **A record and a link say who they were last written for, and through which agent**, in a program that keeps it: what
+    the batch that last changed them was opened with. A view and a batch answer it apart from the properties, when asked.
+    - *A write that changes nothing* leaves the name, and so does marking an answer.
+    - *Nobody known* is an answer of its own: for what was written for nobody named, and for what was written before this
+      was kept. Neither is guessed.
+    - *An import* keeps whom the file names, marked as brought in. Where the file names nobody, what the import made or
+      changed has nobody known: whoever ran it did not write it. What a rule of the import draws of its own is the
+      batch's.
+    - *A program that does not keep it*, one built before this among them, reads the same records and links, and takes
+      the name away with each change it makes. So a name never stands beside a change somebody else made, and the store
+      needs no later version for it.
 
 ## 5. Failures
 
@@ -209,6 +221,7 @@ A failure inside a batch leaves the batch open and as it was before the failed w
 | `versions` | how the store says which schema it was made under | each file's |
 | `widen_whole_numbers` | whether a whole number written for a number becomes one | no: the schema refuses it |
 | `later_times` | whether the two later times are kept (rule 9) | no |
+| `last_writer` | whether each record and link keeps who it was last written for (rule 16) | no |
 
 **How a store says its version**, one way for the life of a store:
 
@@ -240,13 +253,13 @@ Built when the switch `stand-in` is on, which a module turns on for its tests al
 In `crates/graph/tests`, on `store`'s stand-in and on RocksDB:
 
 - the rules above, one check for each (`read_view_and_write_batch.rs`, `graph_own.rs`, `words_and_answers.rs`,
-  `an_import_sets_the_id.rs`, `the_smaller_asks.rs`);
+  `an_import_sets_the_id.rs`, `the_smaller_asks.rs`, `who_wrote_it_last.rs`);
 - each setting both ways, the words of a program wherever a refusal is made, and an import as held
   (`what_a_program_hands_in.rs`);
 - a store that fails at a read, a scan or a commit: the failure in the store's words, nothing committed, the writer let
   go of (`a_store_that_fails.rs`);
-- the stand-in batch and the real one, given the same thousands of random writes, answer the same, refusals, times and
-  receipts among it (`the_stand_in_batch.rs`).
+- the stand-in batch and the real one, given the same thousands of random writes, answer the same, refusals, times, who
+  wrote each last and receipts among it (`the_stand_in_batch.rs`).
 
 What a program holds for itself: which of its modules opens an import batch, and its words.
 
@@ -269,11 +282,12 @@ holds these sections against the code (`checks/tests/public_names.rs`).
 | A read view, and every read ask | `graph::View`, `graph::Reader` |
 | What the reads answer | `graph::Stream`, `graph::ById`, `graph::ById::one`, `graph::Reading`, `graph::Ends` |
 | A record's times and their reserved names | `graph::Stamps`, `graph::StampOrigin`, `graph::STAMP_CREATED`, `graph::STAMP_CHANGED`, `graph::STAMP_NAMES`, `graph::STAMP_WORDS`, `graph::STAMP_ANSWERED` |
+| Who a record or a link was last written for (rule 16) | `graph::LastWriter`, `graph::LastWriter::unknown`, `graph::LastWriter::is_unknown` |
 | A record's content hash | `graph::content_hash` |
 | A read counter | `graph::ReadCounter`, `graph::ReadCounter::new`, `graph::ReadCounter::get`, `graph::ReadCounter::total`, `graph::ReadKind`, `graph::View::with_counter`, `graph::Batch::set_counter` |
 | A stop signal | `graph::StopSignal`, `graph::StopSignal::new`, `graph::StopSignal::raise`, `graph::StopSignal::is_raised`, `graph::StopSignal::with_time`, `graph::StopSignal::time_stopped_it`, `graph::View::with_stop`, `graph::View::is_stopped`, `graph::Batch::set_stop` |
 | What is put beside a view or a batch | `graph::Beside`, `graph::Beside::of`, `graph::Beside::get`, `graph::View::with_beside`, `graph::Batch::set_beside` |
-| The stand-in reader (section 7) | `graph::stand_in::StandInReader`, `graph::stand_in::StandInReader::new`, `graph::stand_in::StandInReader::with_record`, `graph::stand_in::StandInReader::with_link`, `graph::stand_in::StandInReader::without_record`, `graph::stand_in::StandInReader::without_link`, `graph::stand_in::StandInReader::with_counter`, `graph::stand_in::StandInReader::with_stop`, `graph::stand_in::StandInReader::with_beside`, `graph::stand_in::StandInReader::with_stamps`, `graph::stand_in::StandInReader::with_fulltext`, `graph::stand_in::StandInReader::with_settings`, `graph::stand_in::StandInReader::failing`, `graph::stand_in::StandInReader::stopped_from_read`, `graph::stand_in::StandInReader::stop`, `graph::stand_in::StandInReader::counter` |
+| The stand-in reader (section 7) | `graph::stand_in::StandInReader`, `graph::stand_in::StandInReader::new`, `graph::stand_in::StandInReader::with_record`, `graph::stand_in::StandInReader::with_link`, `graph::stand_in::StandInReader::without_record`, `graph::stand_in::StandInReader::without_link`, `graph::stand_in::StandInReader::with_counter`, `graph::stand_in::StandInReader::with_stop`, `graph::stand_in::StandInReader::with_beside`, `graph::stand_in::StandInReader::with_stamps`, `graph::stand_in::StandInReader::with_record_writer`, `graph::stand_in::StandInReader::with_link_writer`, `graph::stand_in::StandInReader::with_fulltext`, `graph::stand_in::StandInReader::with_settings`, `graph::stand_in::StandInReader::failing`, `graph::stand_in::StandInReader::stopped_from_read`, `graph::stand_in::StandInReader::stop`, `graph::stand_in::StandInReader::counter` |
 | The stand-in batch (section 7) | `graph::stand_in::StandInBatch`, `graph::stand_in::StandInBatch::commit`, `graph::stand_in::StandInBatch::discard`, `graph::stand_in::StandInBatch::set_counter`, `graph::stand_in::StandInBatch::set_stop`, `graph::stand_in::StandInBatch::set_beside`, `graph::stand_in::StandInBatch::view_before_writes`, `graph::stand_in::StandInBatch::changes_so_far` |
 | A write batch, the write asks and an import's, and the writer's facts | `graph::Batch`, `graph::Writer`, `graph::ImportWriter`, `graph::WriterFacts`, `graph::WriterFacts::nobody`, `graph::Established`, `graph::Batch::writer_facts` |
 | Put, change and delete a record | `graph::Batch::put_record`, `graph::Expect`, `graph::Batch::change_record`, `graph::Batch::delete_record`, `graph::WriteOutcome` |
@@ -303,8 +317,8 @@ graph::Batch::mark(&self) -> Mark
 graph::Batch::mark_answered(&mut self, record_type: &str, id: &str) -> Result<(), GraphError>
 graph::Batch::mark_ran(&mut self, name: &str)
 graph::Batch::paired_link_refusal(&self, link_type: &str, from: &str, to: &str) -> Result<Option<GraphError>, GraphError>
-graph::Batch::put_imported_link(&mut self, link_type: &str, from_type: &str, from: &str, to_type: &str, to: &str, properties: Properties) -> Result<ImportWrite, GraphError>
-graph::Batch::put_imported_record(&mut self, record_type: &str, id: &str, properties: Properties, times: Option<ImportedTimes>) -> Result<ImportWrite, GraphError>
+graph::Batch::put_imported_link(&mut self, link_type: &str, from_type: &str, from: &str, to_type: &str, to: &str, properties: Properties, writer: Option<LastWriter>) -> Result<ImportWrite, GraphError>
+graph::Batch::put_imported_record(&mut self, record_type: &str, id: &str, properties: Properties, times: Option<ImportedTimes>, writer: Option<LastWriter>) -> Result<ImportWrite, GraphError>
 graph::Batch::put_link(&mut self, link_type: &str, from_type: &str, from: &str, to_type: &str, to: &str, properties: Properties) -> Result<WriteOutcome, GraphError>
 graph::Batch::put_record(&mut self, record_type: &str, id: &str, properties: Properties, expect: Expect) -> Result<WriteOutcome, GraphError>
 graph::Batch::records_named(&self) -> &[(String, String)]
@@ -345,9 +359,11 @@ graph::GraphError::reason(&self) -> Option<&Reason>
 graph::GraphError::refused(message: impl Into<String>) -> Self
 graph::Identity::new(id: impl Into<String>, name: impl Into<String>) -> Self
 graph::ImportWriter::import_report(&self) -> &ImportReport
-graph::ImportWriter::put_imported_link(&mut self, link_type: &str, from_type: &str, from: &str, to_type: &str, to: &str, properties: Properties) -> Result<ImportWrite, GraphError>
-graph::ImportWriter::put_imported_record(&mut self, record_type: &str, id: &str, properties: Properties, times: Option<ImportedTimes>) -> Result<ImportWrite, GraphError>
+graph::ImportWriter::put_imported_link(&mut self, link_type: &str, from_type: &str, from: &str, to_type: &str, to: &str, properties: Properties, writer: Option<LastWriter>) -> Result<ImportWrite, GraphError>
+graph::ImportWriter::put_imported_record(&mut self, record_type: &str, id: &str, properties: Properties, times: Option<ImportedTimes>, writer: Option<LastWriter>) -> Result<ImportWrite, GraphError>
 graph::ImportWriter::set_id(&mut self, id: String) -> Result<(), GraphError>
+graph::LastWriter::is_unknown(&self) -> bool
+graph::LastWriter::unknown() -> Self
 graph::ReadCounter::get(&self, kind: ReadKind) -> u64
 graph::ReadCounter::new() -> Self
 graph::ReadCounter::total(&self) -> u64
@@ -363,12 +379,14 @@ graph::Reader::hold_links(&self)
 graph::Reader::holds_value(&self, record_type: &str, id: &str, property: &str, value: &Value) -> Result<bool, GraphError>
 graph::Reader::is_stopped(&self) -> bool
 graph::Reader::link(&self, link_type: &str, from: &str, to: &str) -> Result<Option<Link>, GraphError>
+graph::Reader::link_writer(&self, link_type: &str, from: &str, to: &str) -> Result<Option<LastWriter>, GraphError>
 graph::Reader::links_in(&self, id: &str, link_type: Option<&str>) -> Result<Stream<'_, Link>, GraphError>
 graph::Reader::links_of_type(&self, link_type: &str) -> Result<Stream<'_, Link>, GraphError>
 graph::Reader::links_out(&self, id: &str, link_type: Option<&str>) -> Result<Stream<'_, Link>, GraphError>
 graph::Reader::reading(&self, record_type: &str, id: &str) -> Result<Option<Reading>, GraphError>
 graph::Reader::record(&self, record_type: &str, id: &str) -> Result<Option<Record>, GraphError>
 graph::Reader::record_by_id(&self, id: &str) -> Result<ById, GraphError>
+graph::Reader::record_writer(&self, record_type: &str, id: &str) -> Result<Option<LastWriter>, GraphError>
 graph::Reader::records_by_property(&self, record_type: &str, property: &str, value: &Value) -> Result<Stream<'_, Record>, GraphError>
 graph::Reader::records_of_type(&self, record_type: &str) -> Result<Stream<'_, Record>, GraphError>
 graph::Reader::refusal(&self, reason: Reason) -> GraphError
@@ -428,7 +446,9 @@ graph::stand_in::StandInReader::with_beside(&self, beside: Beside) -> Self
 graph::stand_in::StandInReader::with_counter(&self, counter: ReadCounter) -> Self
 graph::stand_in::StandInReader::with_fulltext(self, record_type: &str, names: &[&str]) -> Self
 graph::stand_in::StandInReader::with_link(self, link_type: &str, from: &str, to: &str, properties: Properties) -> Self
+graph::stand_in::StandInReader::with_link_writer(self, link_type: &str, from: &str, to: &str, writer: LastWriter) -> Self
 graph::stand_in::StandInReader::with_record(self, record_type: &str, id: &str, properties: Properties) -> Self
+graph::stand_in::StandInReader::with_record_writer(self, record_type: &str, id: &str, writer: LastWriter) -> Self
 graph::stand_in::StandInReader::with_settings(self, settings: Settings) -> Self
 graph::stand_in::StandInReader::with_stamps(self, record_type: &str, id: &str, stamps: Stamps) -> Self
 graph::stand_in::StandInReader::with_stop(&self, stop: StopSignal) -> Self

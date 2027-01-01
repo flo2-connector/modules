@@ -789,7 +789,13 @@ fn an_import_batch_runs_only_the_rules_registered_to_run_on_an_import_and_keeps_
         ..ImportedTimes::default()
     };
     let written = b
-        .put_imported_record("Recipe", "rec:x", recipe("Forbidden"), Some(times.clone()))
+        .put_imported_record(
+            "Recipe",
+            "rec:x",
+            recipe("Forbidden"),
+            Some(times.clone()),
+            None,
+        )
         .unwrap();
     let ImportWrite::Written(outcome) = written else {
         panic!("the record is written: {written:?}")
@@ -800,10 +806,16 @@ fn an_import_batch_runs_only_the_rules_registered_to_run_on_an_import_and_keeps_
         changed: None,
         ..ImportedTimes::default()
     };
-    b.put_imported_record("Recipe", "rec:y", recipe("Y"), Some(only_created.clone()))
-        .unwrap();
+    b.put_imported_record(
+        "Recipe",
+        "rec:y",
+        recipe("Y"),
+        Some(only_created.clone()),
+        None,
+    )
+    .unwrap();
     for id in ["crew:me", "crew:other"] {
-        b.put_imported_record("Crew", id, props! {"name" => id}, None)
+        b.put_imported_record("Crew", id, props! {"name" => id}, None, None)
             .unwrap();
     }
     let forged = b.put_imported_link(
@@ -813,13 +825,22 @@ fn an_import_batch_runs_only_the_rules_registered_to_run_on_an_import_and_keeps_
         "Crew",
         "crew:other",
         props! {},
+        None,
     );
     assert_eq!(
         forged.unwrap_err().to_string(),
         "a signature names only the caller, not 'crew:other'"
     );
     assert!(matches!(
-        b.put_imported_link("MADE_BY", "Recipe", "rec:x", "Crew", "crew:me", props! {}),
+        b.put_imported_link(
+            "MADE_BY",
+            "Recipe",
+            "rec:x",
+            "Crew",
+            "crew:me",
+            props! {},
+            None
+        ),
         Ok(ImportWrite::Written(_))
     ));
     b.commit().unwrap();
@@ -862,7 +883,7 @@ fn an_import_batch_lists_a_record_the_schema_faults_and_discarded_writes_nothing
         )
         .unwrap();
     assert!(matches!(
-        b.put_imported_record("Recipe", "rec:good", recipe("Good"), None),
+        b.put_imported_record("Recipe", "rec:good", recipe("Good"), None, None),
         Ok(ImportWrite::Written(_))
     ));
     let faulted = b
@@ -870,6 +891,7 @@ fn an_import_batch_lists_a_record_the_schema_faults_and_discarded_writes_nothing
             "Recipe",
             "rec:bad",
             props! {"name" => "Bad", "priority" => "urgent"},
+            None,
             None,
         )
         .unwrap();
@@ -898,7 +920,7 @@ fn an_import_batch_lists_a_record_the_schema_faults_and_discarded_writes_nothing
             true,
         )
         .unwrap();
-    b.put_imported_record("Recipe", "rec:bad", props! {"name" => "Bad"}, None)
+    b.put_imported_record("Recipe", "rec:bad", props! {"name" => "Bad"}, None, None)
         .unwrap();
     assert_eq!(b.import_report().faults.len(), 1);
     b.commit().unwrap();
@@ -1063,7 +1085,7 @@ fn an_imported_link_reads_each_ends_type_once_and_no_end_record_when_no_rule_ask
     for i in 0..99 {
         let (from, to) = (format!("rec:{i:03}"), format!("rec:{:03}", i + 1));
         assert!(matches!(
-            b.put_imported_link("NEEDS", "Recipe", &from, "Recipe", &to, props! {}),
+            b.put_imported_link("NEEDS", "Recipe", &from, "Recipe", &to, props! {}, None),
             Ok(ImportWrite::Written(_))
         ));
     }
@@ -1089,14 +1111,14 @@ fn a_batch_on_a_new_design_reads_only_its_own_writes(backend: Backend) {
         .unwrap();
     for i in 0..100 {
         assert!(matches!(
-            b.put_imported_record("Recipe", &format!("rec:{i:03}"), recipe("R"), None),
+            b.put_imported_record("Recipe", &format!("rec:{i:03}"), recipe("R"), None, None),
             Ok(ImportWrite::Written(_))
         ));
     }
     for i in 0..99 {
         let (from, to) = (format!("rec:{i:03}"), format!("rec:{:03}", i + 1));
         assert!(matches!(
-            b.put_imported_link("NEEDS", "Recipe", &from, "Recipe", &to, props! {}),
+            b.put_imported_link("NEEDS", "Recipe", &from, "Recipe", &to, props! {}, None),
             Ok(ImportWrite::Written(_))
         ));
     }

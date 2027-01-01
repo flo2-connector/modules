@@ -29,7 +29,8 @@
 //!   read in full is the record with no field added and no rule failed.
 //! - **It keeps no index.** The records by a property are found by comparing every record of the type.
 //! - **It has no clock.** A record's stamps are the ones it was given ([`StandInReader::with_stamps`]), or the ones a
-//!   [`StandInBatch`] wrote; a record given none answers stamps with no time recorded, as written here.
+//!   [`StandInBatch`] wrote; a record given none answers stamps with no time recorded, as written here. So with who a
+//!   record or a link was last written for: a batch's, or the one given, or nobody known.
 //! - **It keeps derived state only as a view of a [`StandInDesign`]**, which has a place for each consumer registered.
 //!   One made by itself has none: a state attached is handed back and not kept, as a view does for a consumer it has
 //!   no place for, so a derived result is worked out again at each ask.
@@ -53,7 +54,9 @@ use crate::rules::{Fields, RuleSet};
 use crate::settings::in_words;
 use crate::stamps::{StampOrigin, Stamps};
 use crate::view::{ById, ReadCounter, ReadKind, Reader, Reading, StopSignal, Stream};
-use crate::{CommitNumber, Ends, GraphError, Link, Properties, Reason, Record, Settings, Value};
+use crate::{
+    CommitNumber, Ends, GraphError, LastWriter, Link, Properties, Reason, Record, Settings, Value,
+};
 
 mod batch;
 mod design;
@@ -101,6 +104,10 @@ struct Contents {
     records: BTreeMap<(String, String), (Properties, Stamps)>,
     /// Each link's properties, by its type and both ends.
     links: BTreeMap<(String, String, String), Properties>,
+    /// Who each record was last written for, where anybody is known.
+    record_writers: BTreeMap<(String, String), LastWriter>,
+    /// Who each link was last written for, where anybody is known.
+    link_writers: BTreeMap<(String, String, String), LastWriter>,
     /// The names of a type's full-text properties, for each type given some.
     fulltext: BTreeMap<String, &'static [String]>,
 }
@@ -173,7 +180,10 @@ impl StandInReader {
         if self.held.records.contains_key(&key) {
             let held = Arc::make_mut(&mut self.held);
             held.records.remove(&key);
+            held.record_writers.remove(&key);
             held.links.retain(|(_, from, to), _| from != id && to != id);
+            held.link_writers
+                .retain(|(_, from, to), _| from != id && to != id);
         }
         self
     }
@@ -181,7 +191,9 @@ impl StandInReader {
     /// This design without one link.
     pub fn without_link(mut self, link_type: &str, from: &str, to: &str) -> Self {
         let key = (link_type.to_string(), from.to_string(), to.to_string());
-        Arc::make_mut(&mut self.held).links.remove(&key);
+        let held = Arc::make_mut(&mut self.held);
+        held.links.remove(&key);
+        held.link_writers.remove(&key);
         self
     }
 
@@ -192,6 +204,34 @@ impl StandInReader {
             .get_mut(&(record_type.to_string(), id.to_string()))
         {
             held.1 = stamps;
+        }
+        self
+    }
+
+    /// This design with `writer` as who a record it holds was last written for. A record it does not hold is left absent.
+    pub fn with_record_writer(mut self, record_type: &str, id: &str, writer: LastWriter) -> Self {
+        let key = (record_type.to_string(), id.to_string());
+        if self.held.records.contains_key(&key) {
+            Arc::make_mut(&mut self.held)
+                .record_writers
+                .insert(key, writer);
+        }
+        self
+    }
+
+    /// This design with `writer` as who a link it holds was last written for. A link it does not hold is left absent.
+    pub fn with_link_writer(
+        mut self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+        writer: LastWriter,
+    ) -> Self {
+        let key = (link_type.to_string(), from.to_string(), to.to_string());
+        if self.held.links.contains_key(&key) {
+            Arc::make_mut(&mut self.held)
+                .link_writers
+                .insert(key, writer);
         }
         self
     }
@@ -535,6 +575,34 @@ impl Reader for StandInReader {
         self.known_record(record_type)?;
         self.known_id(id)?;
         Ok(self.held(record_type, id).map(|(_, stamps)| stamps.clone()))
+    }
+
+    /// Nobody known for a record given no writer ([`StandInReader::with_record_writer`]).
+    fn record_writer(&self, record_type: &str, id: &str) -> Result<Option<LastWriter>, GraphError> {
+        self.ask(ReadKind::LastWriter, Some(record_type))?;
+        self.known_record(record_type)?;
+        self.known_id(id)?;
+        let key = (record_type.to_string(), id.to_string());
+        let writer = self.held.record_writers.get(&key).cloned();
+        let held = self.held.records.contains_key(&key);
+        Ok(held.then(|| writer.unwrap_or_else(LastWriter::unknown)))
+    }
+
+    /// Nobody known for a link given no writer ([`StandInReader::with_link_writer`]).
+    fn link_writer(
+        &self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.ask(ReadKind::LastWriter, Some(link_type))?;
+        self.known_link(link_type)?;
+        self.known_id(from)?;
+        self.known_id(to)?;
+        let key = (link_type.to_string(), from.to_string(), to.to_string());
+        let writer = self.held.link_writers.get(&key).cloned();
+        let held = self.held.links.contains_key(&key);
+        Ok(held.then(|| writer.unwrap_or_else(LastWriter::unknown)))
     }
 
     fn content_hash(&self, record_type: &str, id: &str) -> Result<Option<String>, GraphError> {

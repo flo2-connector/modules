@@ -9,7 +9,9 @@
 
 use crate::batch::{ImportReport, ImportWrite, Mark, WriteOutcome};
 use crate::rules::Rule;
-use crate::{Batch, Design, Expect, GraphError, ImportedTimes, Properties, Reader, WriterFacts};
+use crate::{
+    Batch, Design, Expect, GraphError, ImportedTimes, LastWriter, Properties, Reader, WriterFacts,
+};
 
 /// The write asks a module above `graph` makes of the batch it is handed (interface 3, section 3). It reads its own
 /// writes, through [`Reader`]. A module takes it as `&mut dyn Writer`, or `&dyn Writer` where it only reads, and a rule
@@ -79,16 +81,20 @@ pub trait ImportWriter: Writer {
     /// Set the design's id, written with the commit: an empty design takes the id of the file it imports.
     fn set_id(&mut self, id: String) -> Result<(), GraphError>;
 
-    /// Put a record a file states, with the times it brings. What the schema faults is listed in the report.
+    /// Put a record a file states, with the times it brings and who it says wrote it last. What the schema faults is
+    /// listed in the report.
     fn put_imported_record(
         &mut self,
         record_type: &str,
         id: &str,
         properties: Properties,
         times: Option<ImportedTimes>,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError>;
 
-    /// Put a link a file states, each end with its record type. One whose end is not held is skipped and named.
+    /// Put a link a file states, each end with its record type, and who it says wrote it last. One whose end is not held
+    /// is skipped and named.
+    #[allow(clippy::too_many_arguments)]
     fn put_imported_link(
         &mut self,
         link_type: &str,
@@ -97,6 +103,7 @@ pub trait ImportWriter: Writer {
         to_type: &str,
         to: &str,
         properties: Properties,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError>;
 
     /// What the batch met that an ordinary batch would refuse.
@@ -197,8 +204,9 @@ impl ImportWriter for Batch {
         id: &str,
         properties: Properties,
         times: Option<ImportedTimes>,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError> {
-        Batch::put_imported_record(self, record_type, id, properties, times)
+        Batch::put_imported_record(self, record_type, id, properties, times, writer)
     }
 
     fn put_imported_link(
@@ -209,8 +217,11 @@ impl ImportWriter for Batch {
         to_type: &str,
         to: &str,
         properties: Properties,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError> {
-        Batch::put_imported_link(self, link_type, from_type, from, to_type, to, properties)
+        Batch::put_imported_link(
+            self, link_type, from_type, from, to_type, to, properties, writer,
+        )
     }
 
     fn import_report(&self) -> &ImportReport {

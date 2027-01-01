@@ -33,6 +33,7 @@ about any one kind of record, and names no type.
 | `checks.rs` | the checks of every ordinary write that belong to no kind |
 | `runs.rs` | the runs marked, and the count of what commits made |
 | `stamps.rs`, `days.rs` | the times on a record, and writing a time out |
+| `last_writer.rs` | who a record or a link was last written for (G9) |
 | `changes.rs` | the list of changes, keeping it, and telling the consumers |
 | `clean.rs` | hidden characters taken out of a text |
 | `hash.rs` | a record's content hash (G8), and the 8-byte hash of an id (G1) |
@@ -48,9 +49,9 @@ follows whole, so two ids with one hash are still two keys. A type's code is `sc
 | Key space | Key | Value |
 |---|---|---|
 | `meta` | a fixed name | one map (below) |
-| `records` | type code, id | the record's times and its properties (G2) |
+| `records` | type code, id | the record's times and its properties (G2), then who wrote it last (G9) |
 | `id_types` | id hash, id, type code | nothing |
-| `links` | link type code, from id, a zero byte, to id | the link's properties |
+| `links` | link type code, from id, a zero byte, to id | the link's properties, then who wrote it last (G9) |
 | `links_out` | from id hash, from id, a zero byte, link type code, to id | nothing |
 | `links_in` | to id hash, to id, a zero byte, link type code, from id | nothing |
 | `index` | type code, property name, a zero byte, the value written so that order is kept, id | nothing |
@@ -114,6 +115,17 @@ bytes as one that never knew them. A time is UTC to the microsecond, 27 characte
 An ordinary write that changes an imported record drops the creation time it came with: a time from a file is never
 turned into one this store vouches for.
 
+### Who wrote it last (G9, and rule 16 of interface 3)
+
+After the properties, in a record's value as in a link's, stands one MessagePack list of three: who it was written for,
+the agent acting for them, and whether a file said so. Nothing stands there when neither is known, so a value written for
+nobody, and every value of a program that does not keep it, is byte for byte what it was before this was kept.
+
+A reader of the properties stops at the end of their map, as one built before this does. So it costs a reading nothing,
+and is read only when asked for: the value is then passed over to the end of the map. A write reads the one that stands
+there only when it may have to leave it, which is when it changes no property and yet writes the value: an answer marked,
+or a file's times.
+
 ### Commit
 
 1. A batch that wrote nothing commits nothing, unless it was told a run ran or given a name.
@@ -139,6 +151,12 @@ of 256^k numbers, since `store` deletes by prefix.
 | G6 | How a follower is told | a bell; `graph` starts no thread | nothing to stop or wait for when a design closes |
 | G7 | The limits on lists | 10,000 entries; 1,000 unconfirmed lists | only an import is large, and its consumers are better rebuilt |
 | G8 | A record's content hash | SHA-256 of its properties as compact JSON in name order | one function, which files outside the store already hold hashes of |
+
+Made since:
+
+| # | Question | Taken | Weighed against |
+|---|---|---|---|
+| G9 | Where who wrote it last is | after the properties, in a record's value and a link's alike | at the front beside the times, which every program built before would misread, and which a link has no place for; a key space of its own, one more key for each record and link |
 
 Made for the move:
 
@@ -182,6 +200,7 @@ What interfaces 3, 4 and 5 say their checks show, on types made up for them (`te
 own are needed. Every check in memory runs on `store`'s stand-in, with nothing real below but `schema`
 (`checks/tests/tested_alone.rs`); what only the real store does is in `the_real_store.rs`. Beside them, in the source: that
 every key reads back to what made it, ids whose hashes collide among them; that index keys follow the order of the
-values; that a store written before the later times reads as it was, byte for byte; that a commit leaves the one number of
+values; that a store written before the later times reads as it was, byte for byte; that a value with a writer after its
+properties reads as it did to a program that knows none; that a commit leaves the one number of
 a store as it was; and that what is held of a design answers as the store does, after every kind of write and with no room
 left.
