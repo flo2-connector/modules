@@ -53,10 +53,14 @@ impl Identity {
 pub(crate) struct Meta {
     pub(crate) id: String,
     pub(crate) name: String,
-    /// The one schema version the design was made under ([`crate::Versions::OneNumber`]); none in a store that keeps
-    /// one for each file.
+    /// The one schema version the design is written under ([`crate::Versions::OneNumber`]), which a program holds
+    /// against those it opens; none in a store that keeps one for each file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) schema_version: Option<u32>,
+    /// The version the design was made under, where a batch has since had it written under a later one
+    /// ([`crate::Batch::write_under`]); none where the two are the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) made_under: Option<u32>,
     /// The version of each schema file it was last written with ([`crate::Versions::EachFile`]), by the name the file
     /// gives itself; empty in a store that keeps one number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -83,6 +87,19 @@ pub(crate) struct Meta {
 }
 
 impl Meta {
+    /// The one version the design was made under.
+    pub(crate) fn made_under(&self) -> Option<u32> {
+        self.made_under.or(self.schema_version)
+    }
+
+    /// Have it say that the design is written under `version`. Written under the version it was made under, it holds
+    /// what it held before it was ever written under another.
+    pub(crate) fn write_under(&mut self, version: u32) {
+        let made_under = self.made_under();
+        self.schema_version = Some(version);
+        self.made_under = made_under.filter(|made| *made != version);
+    }
+
     pub(crate) fn encode(&self) -> Result<Vec<u8>, GraphError> {
         rmp_serde::to_vec_named(self)
             .map_err(|e| GraphError::Storage(format!("the design's meta does not write: {e}")))
@@ -321,6 +338,7 @@ impl Design {
                     id: new.id,
                     name: new.name,
                     schema_version,
+                    made_under: None,
                     schema_files,
                     followers: BTreeMap::new(),
                     lists_kept_after: 0,
@@ -411,6 +429,13 @@ impl Design {
 
     /// The one schema version it was made under, or none where each file has its own (choice G4).
     pub fn made_under(&self) -> Option<u32> {
+        lock(&self.shared.meta).made_under()
+    }
+
+    /// The one schema version it is written under: the one it was made under, or the later one a batch has had it
+    /// written under since ([`Batch::write_under`]). A program that does not know it does not open the store. None
+    /// where each file has its own.
+    pub fn written_under(&self) -> Option<u32> {
         lock(&self.shared.meta).schema_version
     }
 
@@ -699,6 +724,7 @@ mod tests {
             id: "00000000000000ee".into(),
             name: "written elsewhere".into(),
             schema_version: Some(schema_version),
+            made_under: None,
             schema_files: BTreeMap::new(),
             followers: BTreeMap::new(),
             lists_kept_after: 0,

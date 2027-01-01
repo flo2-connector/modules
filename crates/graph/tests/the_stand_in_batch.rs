@@ -467,6 +467,44 @@ fn an_import_that_only_sets_the_id_commits_and_one_let_go_of_leaves_it() {
     assert_eq!(design.design_id(), "fedcba9876543210");
 }
 
+/// The version a batch says the design is written under is kept beside the one it was made under, and told that one
+/// again it is as it was. What the real one leaves in its store is `what_a_program_hands_in.rs`'s to show.
+#[test]
+fn a_design_is_written_under_the_version_a_batch_says_and_made_under_the_one_it_was() {
+    let versions = graph::Versions::OneNumber {
+        writes: 3,
+        known: &[1, 2, 3],
+    };
+    let settings = graph::Settings {
+        versions,
+        ..settings()
+    };
+    let nothing = StandInReader::new().with_settings(settings);
+    let design = StandInDesign::new("0123456789abcdef", nothing);
+    let under = || (design.made_under(), design.written_under());
+    assert_eq!(under(), (Some(3), Some(3)));
+    design.set_made_under(2);
+    assert_eq!(under(), (Some(2), Some(2)));
+    let say = |version: u32| {
+        let mut b = design.batch(WAIT, by("crew:a")).unwrap();
+        b.write_under(version)?;
+        b.commit().map(|receipt| receipt.committed)
+    };
+    assert!(say(3).unwrap() && !say(3).unwrap());
+    assert_eq!(under(), (Some(2), Some(3)));
+    let reopened = design.reopened();
+    assert_eq!(reopened.made_under(), Some(2));
+    assert_eq!(reopened.written_under(), Some(3));
+    let refused = say(1).unwrap_err();
+    let reason = graph::Reason::NotWrittenUnder {
+        version: 1,
+        may: vec![2, 3],
+    };
+    assert_eq!(refused.reason(), Some(&reason));
+    assert!(say(2).unwrap());
+    assert_eq!(under(), (Some(2), Some(2)));
+}
+
 /// The two of them with the same small design in, to be asked the same question.
 fn both(ask: impl Fn(&dyn Reader) -> Vec<String>) {
     let fill = |w: &mut dyn Writer| {

@@ -62,6 +62,9 @@ pub trait Writer: Reader {
     /// Delete a link. Answers whether it existed.
     fn delete_link(&mut self, link_type: &str, from: &str, to: &str) -> Result<bool, GraphError>;
 
+    /// Say which version of the schema the design is written under from the commit on.
+    fn write_under(&mut self, version: u32) -> Result<(), GraphError>;
+
     /// A point to go back to.
     fn mark(&self) -> Mark;
 
@@ -168,6 +171,10 @@ impl Writer for Batch {
 
     fn delete_link(&mut self, link_type: &str, from: &str, to: &str) -> Result<bool, GraphError> {
         Batch::delete_link(self, link_type, from, to)
+    }
+
+    fn write_under(&mut self, version: u32) -> Result<(), GraphError> {
+        Batch::write_under(self, version)
     }
 
     fn mark(&self) -> Mark {

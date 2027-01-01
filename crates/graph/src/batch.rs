@@ -73,6 +73,7 @@ pub struct Mark {
     pub(crate) undeclared: usize,
     pub(crate) name: Option<String>,
     pub(crate) id: Option<String>,
+    pub(crate) version: Option<u32>,
     pub(crate) report: [usize; 4],
 }
 
@@ -196,6 +197,8 @@ pub struct Batch {
     undeclared: Vec<String>,
     name: Option<String>,
     id: Option<String>,
+    /// The schema version the design is to be written under, when the batch was told one.
+    version: Option<u32>,
     report: ImportReport,
     after_depth: u32,
     /// The newest words or answer time this batch wrote or an import brought, when it wrote or brought one. With
@@ -244,6 +247,7 @@ impl Batch {
             undeclared: Vec::new(),
             name: None,
             id: None,
+            version: None,
             report: ImportReport::default(),
             after_depth: 0,
             newest_time: None,
@@ -319,6 +323,7 @@ impl Batch {
             undeclared: self.undeclared.len(),
             name: self.name.clone(),
             id: self.id.clone(),
+            version: self.version,
             report: self.report.lens(),
         }
     }
@@ -343,6 +348,7 @@ impl Batch {
         self.undeclared.truncate(mark.undeclared);
         self.name.clone_from(&mark.name);
         self.id.clone_from(&mark.id);
+        self.version = mark.version;
         self.report.truncate(mark.report);
     }
 
@@ -1292,6 +1298,25 @@ impl Batch {
         Ok(())
     }
 
+    // ---- the schema version it is written under ------------------------------------------------------------
+
+    /// Say which version of the schema the design is written under from this batch's commit on, where the schema has
+    /// one number ([`Versions::OneNumber`](crate::Versions::OneNumber)). A program that does not know that version
+    /// does not open the store, so a store that holds what only a later version has is not read by a program that
+    /// would show less than is there. The version it was made under is kept beside it
+    /// ([`Design::made_under`](crate::Design::made_under)), and told that one again, the store is as it was.
+    ///
+    /// Refused ([`Reason::NotWrittenUnder`]): a version this program does not open, one before that the store was made
+    /// under, and any where each file of the schema has its own. `graph` does not ask whether the design holds
+    /// something of a later version: that is for whoever says it.
+    pub fn write_under(&mut self, version: u32) -> Result<(), GraphError> {
+        let made_under = lock(&self.shared.meta).made_under();
+        let settings = self.shared.layout.settings;
+        settings.may_write_under(made_under, version)?;
+        self.version = Some(version);
+        Ok(())
+    }
+
     // ---- a run marked ---------------------------------------------------------------------------------------
 
     /// Say that the run of this name ran in this batch (interface 3, section 3 and rule 14). The commit
@@ -1322,6 +1347,7 @@ impl Batch {
             undeclared,
             name,
             id,
+            version,
             newest_time,
             import,
             ran,
@@ -1357,7 +1383,9 @@ impl Batch {
         let mut meta = lock(&shared.meta).clone();
         let renamed = name.filter(|n| *n != meta.name);
         let re_id = id.filter(|i| *i != meta.id);
-        if sent.is_empty() && renamed.is_none() && re_id.is_none() && ran.is_empty() {
+        let version = version.filter(|v| meta.schema_version != Some(*v));
+        let nothing_said = renamed.is_none() && re_id.is_none() && version.is_none();
+        if sent.is_empty() && nothing_said && ran.is_empty() {
             return Ok(Receipt {
                 commit: before,
                 committed: false,
@@ -1398,6 +1426,10 @@ impl Batch {
         }
         if let Some(id) = re_id {
             meta.id = id;
+            meta_changed = true;
+        }
+        if let Some(version) = version {
+            meta.write_under(version);
             meta_changed = true;
         }
         // The newest words or answer time the design holds is kept with the commit that wrote or brought it, so

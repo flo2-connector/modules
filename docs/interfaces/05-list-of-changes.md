@@ -81,7 +81,7 @@ Whoever holds the old view keeps the old state. The next batch may open once the
 **`StandInDesign`** answers the first two in tests, with its reader as the third (interface 3, section 7). Beside its
 batch it can be handed the whole design as it is to stand, and works the list out from what differs. A test can have a
 read fail, or the ask for the lists; have lists no longer kept; have a commit hand on "everything may have changed"; and
-open the design again. It keeps every list until told to forget it, and does not catch a consumer that panics.
+open the design again; and it can stand for one made under an earlier version of the schema. It keeps every list until told to forget it, and does not catch a consumer that panics.
 
 ## 6. Rules that hold
 
@@ -118,7 +118,7 @@ stand-in and the open design, given the same writes, tell their consumers the sa
 | A consumer in step: registering it, its state, its failure | `graph::InStepConsumer`, `graph::Design::register_in_step`, `graph::ConsumerId`, `graph::DerivedState`, `graph::View::attach_derived`, `graph::ConsumerFailure` |
 | A consumer that follows behind: registering it with its bell, and "caught up to N" | `graph::Design::register_follower`, `graph::FollowerId`, `graph::Bell`, `graph::Design::confirm` |
 | What a consumer asks, as traits | `graph::TellsInStep`, `graph::TellsFollowers`, `graph::CommitView` |
-| The stand-in design | `graph::stand_in::StandInDesign`, `graph::stand_in::StandInDesign::new`, `graph::stand_in::StandInDesign::view`, `graph::stand_in::StandInDesign::import_batch`, `graph::stand_in::StandInDesign::import_batch_as_held`, `graph::stand_in::StandInDesign::batch`, `graph::stand_in::StandInDesign::commit`, `graph::stand_in::StandInDesign::commit_with_no_list`, `graph::stand_in::StandInDesign::fail`, `graph::stand_in::StandInDesign::fail_lists`, `graph::stand_in::StandInDesign::mend`, `graph::stand_in::StandInDesign::forget_lists_through`, `graph::stand_in::StandInDesign::confirmed`, `graph::stand_in::StandInDesign::counter`, `graph::stand_in::StandInDesign::reopened`, `graph::stand_in::StandInDesign::set_clock` |
+| The stand-in design | `graph::stand_in::StandInDesign`, `graph::stand_in::StandInDesign::new`, `graph::stand_in::StandInDesign::view`, `graph::stand_in::StandInDesign::import_batch`, `graph::stand_in::StandInDesign::import_batch_as_held`, `graph::stand_in::StandInDesign::batch`, `graph::stand_in::StandInDesign::commit`, `graph::stand_in::StandInDesign::commit_with_no_list`, `graph::stand_in::StandInDesign::fail`, `graph::stand_in::StandInDesign::fail_lists`, `graph::stand_in::StandInDesign::mend`, `graph::stand_in::StandInDesign::forget_lists_through`, `graph::stand_in::StandInDesign::confirmed`, `graph::stand_in::StandInDesign::counter`, `graph::stand_in::StandInDesign::reopened`, `graph::stand_in::StandInDesign::set_clock`, `graph::stand_in::StandInDesign::set_made_under`, `graph::stand_in::StandInDesign::made_under`, `graph::stand_in::StandInDesign::written_under` |
 | The lists after commit number N, and how many are kept | `graph::Design::lists_after`, `graph::View::lists_after`, `graph::ListsAfter`, `graph::LISTS_KEPT` |
 
 ## 9. How each function is called
@@ -151,9 +151,12 @@ graph::stand_in::StandInDesign::fail_lists(&self, message: &str)
 graph::stand_in::StandInDesign::forget_lists_through(&self, through: CommitNumber)
 graph::stand_in::StandInDesign::import_batch(&self, wait: Duration, facts: WriterFacts, keep_faulted: bool) -> Result<StandInBatch, GraphError>
 graph::stand_in::StandInDesign::import_batch_as_held(&self, wait: Duration, facts: WriterFacts) -> Result<StandInBatch, GraphError>
+graph::stand_in::StandInDesign::made_under(&self) -> Option<u32>
 graph::stand_in::StandInDesign::mend(&self)
 graph::stand_in::StandInDesign::new(id: &str, holding: StandInReader) -> Self
 graph::stand_in::StandInDesign::reopened(&self) -> Self
 graph::stand_in::StandInDesign::set_clock(&self, clock: Clock)
+graph::stand_in::StandInDesign::set_made_under(&self, version: u32)
 graph::stand_in::StandInDesign::view(&self) -> Arc<StandInReader>
+graph::stand_in::StandInDesign::written_under(&self) -> Option<u32>
 ```

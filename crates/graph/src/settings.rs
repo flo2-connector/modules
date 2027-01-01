@@ -13,8 +13,9 @@ use crate::stamps::{STAMP_CHANGED, STAMP_CREATED, STAMP_NAMES, STAMP_SEAL};
 /// Which stores a program opens, by the schema version that stands in them, and which version it writes there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Versions {
-    /// The schema has one number, whatever files it is made of. A store keeps the number it was made under: no commit
-    /// changes it. A store under a number that is not in `known` is refused, whether it is newer or not.
+    /// The schema has one number, whatever files it is made of. A store keeps the number it was made under until a
+    /// batch says that it is written under a later one ([`crate::Batch::write_under`]): no other commit changes it. A
+    /// store under a number that is not in `known` is refused, whether it is newer or not.
     OneNumber {
         /// The number a new store is made under.
         writes: u32,
@@ -117,6 +118,27 @@ impl Settings {
                 Ok(())
             }
         }
+    }
+
+    /// Refuse a version that a store made under `made_under` cannot be written under: one this program does not open,
+    /// one before that it was made under, or any at all where each file has a version of its own.
+    pub(crate) fn may_write_under(
+        &self,
+        made_under: Option<u32>,
+        version: u32,
+    ) -> Result<(), GraphError> {
+        let may: Vec<u32> = match self.versions {
+            Versions::OneNumber { known, .. } => known
+                .iter()
+                .copied()
+                .filter(|known| made_under.is_none_or(|made| *known >= made))
+                .collect(),
+            Versions::EachFile => Vec::new(),
+        };
+        if may.contains(&version) {
+            return Ok(());
+        }
+        Err(self.refusal(Reason::NotWrittenUnder { version, may }))
     }
 
     /// Raise the versions in `meta` to what a commit of this program leaves there. Answers whether any changed.

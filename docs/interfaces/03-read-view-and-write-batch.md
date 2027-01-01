@@ -63,7 +63,7 @@ asks that itself.
 | A write batch | how long to wait; the writer's facts, which `graph` keeps with the batch and hands to rules, and reads none of | a batch, or "busy" when another is still open after the wait |
 | An import batch | the same, and whether to keep what the schema faults; or "as held" (rule 6) | the same |
 | Its identity | nothing | its id and name |
-| What it says of its schema | nothing | the number it was made under, or each file's version (section 6) |
+| What it says of its schema | nothing | the number it was made under and the one it is written under, or each file's version (section 6) |
 
 ### Asked of a read view, and of a write batch, which answers the same
 
@@ -101,7 +101,7 @@ signal**, once raised, ends the next pull on any stream with "stopped"; it may b
 
 ### Asked of a write batch only
 
-The first eight and what the batch says of itself are the trait `Writer`, which is `Reader` too: a module that writes
+The first nine and what the batch says of itself are the trait `Writer`, which is `Reader` too: a module that writes
 takes `&mut dyn Writer`, and so does every rule.
 
 | Ask | Given | Answer |
@@ -113,6 +113,7 @@ takes `&mut dyn Writer`, and so does every rule.
 | Delete a link | type, both ends | done, or "absent" |
 | Mark a record as having answered | type, id | done: its answer time is written and nothing else of it. No entry in the list of changes, no record named, no rule run |
 | Mark a point, and go back to it | nothing; a mark | every write since the mark is undone |
+| Say which version of the schema the design is written under | the version | done, with the commit (rule 15); or a refusal |
 | The writer's facts; the records named; what the design held before | nothing | what the batch was opened with; every record a write named, changed or not; a reader of the design without this batch's writes |
 | Whether a link would be refused as a paired copy | type, both ends' ids | the refusal, or none; nothing is written |
 | What has changed so far | nothing | the entries its commit would list |
@@ -165,6 +166,11 @@ the design's id, and the report of what it met. A batch opened for an ordinary w
     the records it made. A batch told that a run ran commits even when it writes nothing else, and its commit writes the
     commit's number beside the run's name, with the count. An import's commit clears every mark. A view answers both as of
     its own commit. A design in which no run was ever marked keeps no count.
+15. **A store that is written under a later version of its schema than it was made under says so, and is not opened by a
+    program that does not know that version.** A batch says it, where the schema has one number: from its commit on the
+    store holds the version it is written under, and beside it the one it was made under. Told the first again, the store
+    holds what it held before. `graph` raises it for nobody and does not ask what the design holds: a program whose later
+    version brings a record type says it when it first lets a design hold one.
 
 ## 5. Failures
 
@@ -184,6 +190,7 @@ decides by is the reason.
 | An id that cannot be a key | rule 12 | `BadId` |
 | Not indexed | a property that is not, or a value of a kind the index does not hold: text, whole numbers and true or false are held | `NotIndexed` |
 | Not a version the program can read | opening | `VersionNotKnown`, `FileIsNewer` |
+| Not a version the store can be written under | rule 15: one the program does not open, one before that it was made under, or any where each file has its own | `NotWrittenUnder` |
 | No identity, or another's | opening | `NoIdentity`, `IdentityMismatch` |
 | Registered too late, or for a type its point cannot be about | interface 4 | `RegisteredTooLate`, `RuleScopeWrong` |
 | Asked of the wrong batch, or of a program that keeps no such time | rules 6 and 9 | `WrongBatch`, `TimeNotKept` |
@@ -208,7 +215,7 @@ A failure inside a batch leaves the batch open and as it was before the failed w
 | | `OneNumber` | `EachFile` |
 |---|---|---|
 | Who it is for | a program whose schema files move together | one whose files move apart, or two programs with files of their own in one store |
-| Written | the number the program gives, when the store is made; no commit changes it | each file's name and version, when it is made; a commit raises the program's own |
+| Written | the number the program gives, when the store is made; a later one only when a batch says so (rule 15) | each file's name and version, when it is made; a commit raises the program's own |
 | Opens | a store under any number the program knows | a store with every file as old as the program's, or older |
 | Refused | any other number, newer or not | a file newer than the program's |
 | A file the program was not given | is not told | keeps its version |
@@ -252,7 +259,7 @@ holds these sections against the code (`checks/tests/public_names.rs`).
 |---|---|
 | An open design, and opening one: at a place, on a store already open, in memory; and the look before | `graph::Design`, `graph::Design::open`, `graph::Design::from_store`, `graph::Design::in_memory`, `graph::Design::look_first` |
 | What a program hands in (section 6), and `schema`'s own type of a schema, handed on | `graph::Settings`, `graph::Settings::new`, `graph::Settings::refusal`, `graph::Settings::reserved_names`, `graph::Versions`, `graph::Words`, `graph::Schema` |
-| What an open design says of them | `graph::Design::settings`, `graph::Design::schema`, `graph::Design::made_under`, `graph::Design::written_by_schema` |
+| What an open design says of them | `graph::Design::settings`, `graph::Design::schema`, `graph::Design::made_under`, `graph::Design::written_under`, `graph::Design::written_by_schema` |
 | What a store is opened with: the key spaces, and `store`'s place and way of opening, handed on | `graph::key_spaces`, `graph::Place`, `graph::OpenMode` |
 | Closing a design and handing its store back; copying it while it stays open | `graph::Design::into_store`, `graph::Design::copy_while_open` |
 | Asked of an open design | `graph::Design::view`, `graph::Design::batch`, `graph::Design::import_batch`, `graph::Design::import_batch_as_held`, `graph::Design::identity`, `graph::Identity`, `graph::Identity::new`, `graph::Design::commit_number` |
@@ -274,6 +281,7 @@ holds these sections against the code (`checks/tests/public_names.rs`).
 | Marks, an answer marked, and runs | `graph::Batch::mark`, `graph::Mark`, `graph::Batch::go_back`, `graph::Batch::mark_answered`, `graph::Batch::mark_ran`, `graph::View::runs`, `graph::Runs`, `graph::Runs::ran_at`, `graph::Runs::made_since` |
 | Commit and discard | `graph::Batch::commit`, `graph::Receipt`, `graph::Batch::discard` |
 | What a batch says of itself, and the design's name | `graph::Batch::view_before_writes`, `graph::Batch::changes_so_far`, `graph::Batch::records_named`, `graph::Batch::set_name` |
+| The version it is written under (rule 15) | `graph::Batch::write_under` |
 | An import batch only | `graph::Batch::put_imported_record`, `graph::Batch::put_imported_link`, `graph::ImportedTimes`, `graph::ImportWrite`, `graph::Batch::set_id`, `graph::Batch::import_report`, `graph::ImportReport`, `graph::ImportFault` |
 | Hidden characters taken out of a text, for whoever takes text in from outside | `graph::sanitize_text`, `graph::SanitizeReport`, `graph::SanitizeReport::total`, `graph::SanitizeReport::is_clean`, `graph::SanitizeReport::merge`, `graph::SanitizeReport::describe` |
 | A failure, its reason, and a rule's refusal in its own words (section 5) | `graph::GraphError`, `graph::GraphError::reason`, `graph::GraphError::refused`, `graph::Refused`, `graph::Reason`, `graph::plain_words` |
@@ -306,6 +314,7 @@ graph::Batch::set_id(&mut self, id: impl Into<String>) -> Result<(), GraphError>
 graph::Batch::set_name(&mut self, name: impl Into<String>)
 graph::Batch::set_stop(&mut self, stop: StopSignal)
 graph::Batch::view_before_writes(&self) -> &View
+graph::Batch::write_under(&mut self, version: u32) -> Result<(), GraphError>
 graph::Batch::writer_facts(&self) -> &WriterFacts
 graph::Beside::get<T: Any + Send + Sync>(&self) -> Option<&T>
 graph::Beside::of<T: Any + Send + Sync>(what: T) -> Self
@@ -331,6 +340,7 @@ graph::Design::settings(&self) -> &Settings
 graph::Design::store_stats(&self) -> StoreStats
 graph::Design::view(&self) -> View
 graph::Design::written_by_schema(&self) -> BTreeMap<String, u32>
+graph::Design::written_under(&self) -> Option<u32>
 graph::GraphError::reason(&self) -> Option<&Reason>
 graph::GraphError::refused(message: impl Into<String>) -> Self
 graph::Identity::new(id: impl Into<String>, name: impl Into<String>) -> Self
@@ -394,6 +404,7 @@ graph::Writer::mark_answered(&mut self, record_type: &str, id: &str) -> Result<(
 graph::Writer::put_link(&mut self, link_type: &str, from_type: &str, from: &str, to_type: &str, to: &str, properties: Properties) -> Result<WriteOutcome, GraphError>
 graph::Writer::put_record(&mut self, record_type: &str, id: &str, properties: Properties, expect: Expect) -> Result<WriteOutcome, GraphError>
 graph::Writer::records_named(&self) -> &[(String, String)]
+graph::Writer::write_under(&mut self, version: u32) -> Result<(), GraphError>
 graph::Writer::writer_facts(&self) -> &WriterFacts
 graph::WriterFacts::nobody(why: impl Into<String>) -> Self
 graph::content_hash(properties: &Properties) -> String
