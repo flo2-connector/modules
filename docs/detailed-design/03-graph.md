@@ -58,7 +58,7 @@ follows whole, so two ids with one hash are still two keys. A type's code is `sc
 
 **What `meta` holds.** Always `id`, `name`, `followers` (each one's confirmed commit number) and `lists_kept_after`. Then
 `schema_version`, one number, or `schema_files`, a version by file name: the one the program's settings ask for. And
-`newest_time`, `made` and `runs`, each only once there is something in it. A name that is absent reads as nothing, so a
+`made_under`, `newest_time`, `made` and `runs`, each only once there is something in it. A name that is absent reads as nothing, so a
 store written before a name was added opens, and a program that does not know a name passes over it.
 
 ### Opening (G4)
@@ -68,7 +68,9 @@ identity written in a first commit of its own. Hold what it says of its version 
 last commit. Nothing is scanned.
 
 Under `EachFile` a commit writes the program's own files' versions when any differs, and keeps every other. Under
-`OneNumber` no commit writes the number.
+`OneNumber` no commit writes the number but that of a batch told a version (`write_under`): `schema_version` is then the
+version it is written under, which every program looks at before it opens the store, and `made_under` the one it was made
+under. Where the two are the same, `made_under` is taken out: the map is the one a store never told a version holds.
 
 ### Reading
 

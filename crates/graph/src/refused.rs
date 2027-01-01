@@ -64,13 +64,20 @@ pub enum Reason {
     },
     /// Another batch was still open after the wait. (Its failure is [`GraphError::Busy`](crate::GraphError::Busy).)
     Busy { waited: Duration },
-    /// The store was made under a schema version this program does not open, newer or not
+    /// The store is written under a schema version this program does not open, newer or not
     /// ([`Versions::OneNumber`](crate::Versions::OneNumber)).
     VersionNotKnown {
-        /// The version the store says it was made under.
+        /// The version the store says it is written under.
         found: u32,
         /// Every version the program opens, oldest first.
         known: Vec<u32>,
+    },
+    /// A batch was told that the store is written under a schema version it cannot be written under
+    /// ([`Batch::write_under`](crate::Batch::write_under)).
+    NotWrittenUnder {
+        version: u32,
+        /// Every version it can be, oldest first; none where each file has a version of its own.
+        may: Vec<u32>,
     },
     /// The store was written with a newer version of one schema file than this program holds
     /// ([`Versions::EachFile`](crate::Versions::EachFile)).
@@ -113,6 +120,12 @@ impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.words)
     }
+}
+
+/// Versions, for a reader.
+fn listed(versions: &[u32]) -> String {
+    let versions: Vec<String> = versions.iter().map(u32::to_string).collect();
+    versions.join(", ")
 }
 
 /// The words a refusal is given in when the program hands in none of its own.
@@ -177,12 +190,18 @@ pub fn plain_words(reason: &Reason) -> String {
             waited.as_millis()
         ),
         Reason::VersionNotKnown { found, known } => {
-            let known: Vec<String> = known.iter().map(u32::to_string).collect();
             format!(
-                "the store was made under schema version {found}, and this program opens {}",
-                known.join(", ")
+                "the store is written under schema version {found}, and this program opens {}",
+                listed(known)
             )
         }
+        Reason::NotWrittenUnder { version, may } if may.is_empty() => format!(
+            "the store cannot be written under one schema version, {version}: each file of its schema has its own"
+        ),
+        Reason::NotWrittenUnder { version, may } => format!(
+            "the store cannot be written under schema version {version}, only under {}",
+            listed(may)
+        ),
         Reason::FileIsNewer { file, found, known } => format!(
             "the store was written with version {found} of the schema file {file}, and this program holds {known}"
         ),

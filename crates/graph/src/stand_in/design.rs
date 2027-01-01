@@ -162,9 +162,24 @@ struct Consumers {
     sealed: bool,
 }
 
+/// The schema version a design was made under and the one it is written under, each where a test or a batch said one.
+#[derive(Debug, Clone, Copy, Default)]
+struct Under {
+    made: Option<u32>,
+    written: Option<u32>,
+}
+
+/// What a commit says of the design itself, beside what it holds.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Said {
+    pub(super) id: Option<String>,
+    pub(super) version: Option<u32>,
+}
+
 struct Shared {
     /// Changed only by an import into a design that held none.
     id: Mutex<String>,
+    under: Mutex<Under>,
     writing: Writing,
     clock: RwLock<Clock>,
     /// The newest words or answer time the design holds or held.
@@ -214,6 +229,7 @@ impl StandInDesign {
         StandInDesign {
             shared: Arc::new(Shared {
                 id: Mutex::new(id.to_string()),
+                under: Mutex::default(),
                 writing: Writing::default(),
                 clock: RwLock::new(system_clock()),
                 newest_time: Mutex::new(newest_of(&holding.held)),
@@ -246,7 +262,30 @@ impl StandInDesign {
             lock(&self.shared.confirmed).clone(),
         );
         reopened.raise_newest_time(self.newest_time());
+        *lock(&reopened.shared.under) = *lock(&self.shared.under);
         reopened
+    }
+
+    /// Have it stand for a design whose store was made under this version of the schema, and not the one its settings
+    /// make a new store under.
+    pub fn set_made_under(&self, version: u32) {
+        *lock(&self.shared.under) = Under {
+            made: Some(version),
+            written: None,
+        };
+    }
+
+    /// The one schema version it was made under, or none where each file has its own, and where it was given no
+    /// settings.
+    pub fn made_under(&self) -> Option<u32> {
+        let made = lock(&self.shared.under).made;
+        made.or_else(|| self.current().layout?.settings.versions_written().0)
+    }
+
+    /// The one schema version it is written under ([`crate::Design::written_under`]).
+    pub fn written_under(&self) -> Option<u32> {
+        let written = lock(&self.shared.under).written;
+        written.or_else(|| self.made_under())
     }
 
     fn current(&self) -> Arc<StandInReader> {
@@ -302,19 +341,19 @@ impl StandInDesign {
         let turn = OneWriter::take(&self.shared.writing, A_COMMITS_TURN, self.current().words())
             .expect("a turn to write");
         let held = write(self.view().copy()).held;
-        let receipt = self.commit_held(held, None, |entries| entries, handed_on);
+        let receipt = self.commit_held(held, Said::default(), |entries| entries, handed_on);
         drop(turn);
         self.ring(&receipt);
         receipt
     }
 
     /// Commit `held` as what the design holds now: the caller has the turn to write. `in_order` puts the entries of
-    /// the list in the order the writes were made. A design given another id commits, whether or not it holds
-    /// anything else.
+    /// the list in the order the writes were made. A design given another id, or written under another version of the
+    /// schema, commits, whether or not it holds anything else.
     pub(super) fn commit_held(
         &self,
         held: Arc<Contents>,
-        id: Option<String>,
+        said: Said,
         in_order: impl FnOnce(Vec<Change>) -> Vec<Change>,
         handed_on: impl FnOnce(&ChangeList) -> Changes,
     ) -> Receipt {
@@ -330,9 +369,13 @@ impl StandInDesign {
             undeclared: Vec::new(),
             consumer_failures: Vec::new(),
         };
-        let id = id.filter(|id| *id != *lock(&self.shared.id));
-        if before.held == held && id.is_none() {
+        let id = said.id.filter(|id| *id != *lock(&self.shared.id));
+        let version = said.version.filter(|v| self.written_under() != Some(*v));
+        if before.held == held && id.is_none() && version.is_none() {
             return receipt;
+        }
+        if version.is_some() {
+            lock(&self.shared.under).written = version;
         }
         if let Some(id) = id {
             *lock(&self.shared.id) = id;

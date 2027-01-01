@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use schema::{End, Refusal, RefusalKind};
 
-use super::design::{Key, OneWriter, StandInDesign, entries, key_of};
+use super::design::{Key, OneWriter, Said, StandInDesign, entries, key_of};
 use super::{Contents, StandInReader};
 use crate::batch::{
     ImportFault, ImportReport, ImportWrite, Importing, Mark, Receipt, WriteOutcome,
@@ -88,6 +88,8 @@ pub struct StandInBatch {
     report: ImportReport,
     /// The id the design is to have.
     id: Option<String>,
+    /// The schema version it is to be written under.
+    version: Option<u32>,
     _turn: OneWriter,
 }
 
@@ -128,6 +130,7 @@ impl StandInBatch {
             import: None,
             report: ImportReport::default(),
             id: None,
+            version: None,
             design,
             _turn: turn,
         }
@@ -194,14 +197,16 @@ impl StandInBatch {
             mut undeclared,
             newest_time,
             id,
+            version,
             _turn: turn,
             ..
         } = self;
+        let said = Said { id, version };
         undeclared.sort();
         undeclared.dedup();
         let in_the_order_written = |entries| in_order(&touched, entries);
         let mut receipt =
-            design.commit_held(now.held, id, in_the_order_written, Changes::handed_on);
+            design.commit_held(now.held, said, in_the_order_written, Changes::handed_on);
         if receipt.committed {
             design.raise_newest_time(newest_time);
         }
@@ -779,6 +784,14 @@ impl Writer for StandInBatch {
         self.whole(|b| b.delete_a_link(link_type, from, to, Origin::Direct))
     }
 
+    fn write_under(&mut self, version: u32) -> Result<(), GraphError> {
+        let made_under = self.design.made_under();
+        let settings = self.layout.settings;
+        settings.may_write_under(made_under, version)?;
+        self.version = Some(version);
+        Ok(())
+    }
+
     fn mark(&self) -> Mark {
         Mark {
             undo: self.undo.len(),
@@ -787,6 +800,7 @@ impl Writer for StandInBatch {
             undeclared: self.undeclared.len(),
             name: None,
             id: self.id.clone(),
+            version: self.version,
             report: self.report.lens(),
         }
     }
@@ -806,6 +820,7 @@ impl Writer for StandInBatch {
         self.named.truncate(mark.named);
         self.undeclared.truncate(mark.undeclared);
         self.id.clone_from(&mark.id);
+        self.version = mark.version;
         self.report.truncate(mark.report);
     }
 }

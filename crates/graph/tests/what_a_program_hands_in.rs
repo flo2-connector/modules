@@ -155,6 +155,95 @@ fn a_store_that_says_its_version_the_other_way_does_not_open() {
     }
 }
 
+/// `files` under one number: what a program that knows these versions hands in, which makes a store under the last.
+fn one_number(known: &'static [u32]) -> Settings {
+    Settings {
+        versions: Versions::OneNumber {
+            writes: *known.last().unwrap(),
+            known,
+        },
+        ..files(&[("tools", 1, "Tool")])
+    }
+}
+
+/// A store written under a later version than it was made under is not opened by a program that does not know that
+/// version, and told the first again it is the store it was.
+#[test]
+fn a_store_written_under_a_later_version_is_refused_by_a_program_that_does_not_know_it() {
+    let store = new_store();
+    let (older, newer) = (one_number(&[1]), one_number(&[1, 2]));
+    drop(Design::from_store(older, store.clone(), named()).unwrap());
+    let as_made = names_in_meta(&store);
+
+    let under = |design: &Design| (design.made_under(), design.written_under());
+    let design = Design::from_store(newer, store.clone(), None).unwrap();
+    put(&design, "Tool", "saw");
+    assert_eq!(under(&design), (Some(1), Some(1)), "no write raises it");
+    let mut b = batch(&design);
+    let mark = b.mark();
+    b.write_under(2).unwrap();
+    b.go_back(&mark);
+    assert!(!b.commit().unwrap().committed, "gone back on");
+    let mut b = batch(&design);
+    b.write_under(2).unwrap();
+    b.discard();
+    assert_eq!(under(&design), (Some(1), Some(1)), "let go of");
+
+    let mut b = batch(&design);
+    b.write_under(2).unwrap();
+    assert!(
+        b.commit().unwrap().committed,
+        "the version alone is a commit"
+    );
+    assert_eq!(under(&design), (Some(1), Some(2)));
+    let mut b = batch(&design);
+    b.write_under(2).unwrap();
+    assert!(!b.commit().unwrap().committed, "it is under it already");
+    drop(design);
+
+    let refused = Design::from_store(older, store.clone(), None).unwrap_err();
+    let reason = Reason::VersionNotKnown {
+        found: 2,
+        known: vec![1],
+    };
+    assert_eq!(refused.reason(), Some(&reason));
+    let design = Design::from_store(newer, store.clone(), None).unwrap();
+    assert_eq!(under(&design), (Some(1), Some(2)), "kept across an open");
+
+    let mut b = batch(&design);
+    b.write_under(1).unwrap();
+    b.commit().unwrap();
+    assert_eq!(under(&design), (Some(1), Some(1)));
+    drop(design);
+    assert_eq!(names_in_meta(&store), as_made);
+    assert!(Design::from_store(older, store, None).is_ok());
+}
+
+#[test]
+fn a_store_is_written_under_no_version_before_its_own_none_not_known_and_none_where_each_file_has_one()
+ {
+    let refused = |settings: Settings, version: u32| {
+        let design = Design::from_store(settings, new_store(), named()).unwrap();
+        let refused = batch(&design).write_under(version).unwrap_err();
+        match refused.reason() {
+            Some(Reason::NotWrittenUnder { version: of, may }) if *of == version => {
+                (may.clone(), refused.to_string())
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let (may, words) = refused(one_number(&[1, 2]), 1);
+    assert_eq!(may, [2], "made under 2");
+    assert!(words.contains("version 1, only under 2"), "{words}");
+    assert_eq!(refused(one_number(&[1, 2]), 3).0, [2]);
+    let (may, words) = refused(files(&[("tools", 1, "Tool")]), 1);
+    assert!(may.is_empty());
+    assert!(
+        words.contains("each file of its schema has its own"),
+        "{words}"
+    );
+}
+
 /// A store is looked at before it is opened for writing, which would change its files.
 #[cfg(feature = "rocksdb")]
 #[test]
