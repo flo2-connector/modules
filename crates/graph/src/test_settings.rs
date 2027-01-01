@@ -18,6 +18,7 @@ pub(crate) fn settings() -> Settings {
         },
         widen_whole_numbers: true,
         later_times: true,
+        last_writer: true,
         ..Settings::new(&KITCHEN)
     }
 }

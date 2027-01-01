@@ -299,16 +299,22 @@ fn an_import_brings_both_times_back_and_raises_the_designs_newest_to_them(backen
             .unwrap()
     };
     let mut b = import(&design);
-    b.put_imported_record("Recipe", "rec:x", recipe("X"), Some(times.clone()))
+    b.put_imported_record("Recipe", "rec:x", recipe("X"), Some(times.clone()), None)
         .unwrap();
     // A file that knows neither newer time: a record new to the design gets none.
     let older_only = ImportedTimes {
         created: Some("2025-01-01T00:00:00.000000Z".into()),
         ..ImportedTimes::default()
     };
-    b.put_imported_record("Recipe", "rec:y", recipe("Y"), Some(older_only.clone()))
-        .unwrap();
-    b.put_imported_record("Recipe", "rec:z", recipe("Z"), None)
+    b.put_imported_record(
+        "Recipe",
+        "rec:y",
+        recipe("Y"),
+        Some(older_only.clone()),
+        None,
+    )
+    .unwrap();
+    b.put_imported_record("Recipe", "rec:z", recipe("Z"), None, None)
         .unwrap();
     b.commit().unwrap();
     assert_eq!(
@@ -344,9 +350,15 @@ fn an_import_brings_both_times_back_and_raises_the_designs_newest_to_them(backen
     // The same file again, over records the design now holds: a file that brings neither newer time leaves the
     // ones a record has, and gives a new words time only where it changed the words.
     let mut b = import(&design);
-    b.put_imported_record("Recipe", "rec:y", recipe("Y"), Some(older_only.clone()))
-        .unwrap();
-    b.put_imported_record("Recipe", "rec:z", recipe("Z"), None)
+    b.put_imported_record(
+        "Recipe",
+        "rec:y",
+        recipe("Y"),
+        Some(older_only.clone()),
+        None,
+    )
+    .unwrap();
+    b.put_imported_record("Recipe", "rec:z", recipe("Z"), None, None)
         .unwrap();
     b.commit().unwrap();
     assert_eq!(stamps(&design, "rec:y").answered, Some(ahead(10)));
@@ -365,7 +377,7 @@ fn an_import_brings_both_times_back_and_raises_the_designs_newest_to_them(backen
         answered: Some("yesterday".into()),
         ..ImportedTimes::default()
     };
-    b.put_imported_record("Recipe", "rec:x", recipe("X"), Some(unreadable))
+    b.put_imported_record("Recipe", "rec:x", recipe("X"), Some(unreadable), None)
         .unwrap();
     b.commit().unwrap();
     let x = stamps(&design, "rec:x");
@@ -379,7 +391,7 @@ fn a_record_an_import_makes_itself_is_stamped_as_written_here(backend: Backend) 
     let mut b = design
         .import_batch(Duration::from_secs(1), WriterFacts::nobody("a test"), false)
         .unwrap();
-    b.put_imported_record("Recipe", "rec:x", recipe("X"), None)
+    b.put_imported_record("Recipe", "rec:x", recipe("X"), None, None)
         .unwrap();
     b.put_record("Recipe", "rec:made", recipe("Made"), Expect::New)
         .unwrap();

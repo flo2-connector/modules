@@ -321,7 +321,7 @@ fn the_plainest_program_keeps_two_times_and_five_things_of_its_store() {
         answered: Some("2026-12-17T09:00:00.000000Z".into()),
         ..ImportedTimes::default()
     };
-    b.put_imported_record("Tool", "axe", props! {"name" => "axe"}, Some(times))
+    b.put_imported_record("Tool", "axe", props! {"name" => "axe"}, Some(times), None)
         .unwrap();
     b.commit().unwrap();
     let stamps = design.view().stamps("Tool", "axe").unwrap().unwrap();
@@ -501,15 +501,16 @@ fn an_import_as_held_keeps_everything_as_it_was_handed_over_and_lists_what_is_fa
     fn copy(b: &mut impl graph::ImportWriter) {
         let given = props! {"name" => "soup", "priority" => "urgent", "extra" => 1};
         let wrote = b
-            .put_imported_record("Recipe", "soup", given, None)
+            .put_imported_record("Recipe", "soup", given, None, None)
             .unwrap();
         assert!(matches!(wrote, ImportWrite::Written(_)));
         let gauge = props! {"target_id" => "soup", "dimension" => "security", "score" => 1};
-        b.put_imported_record("Gauge", "g", gauge, None).unwrap();
-        let link = props! {"weight" => 1};
-        b.put_imported_link("NEEDS", "Recipe", "soup", "Gauge", "g", link)
+        b.put_imported_record("Gauge", "g", gauge, None, None)
             .unwrap();
-        let unknown = b.put_imported_record("Nothing", "n", props! {}, None);
+        let link = props! {"weight" => 1};
+        b.put_imported_link("NEEDS", "Recipe", "soup", "Gauge", "g", link, None)
+            .unwrap();
+        let unknown = b.put_imported_record("Nothing", "n", props! {}, None, None);
         assert_eq!(unknown.unwrap(), ImportWrite::Faulted);
         let held = b.record("Recipe", "soup").unwrap().expect("held");
         assert_eq!(
@@ -611,11 +612,12 @@ fn a_rule_before_a_record_is_put_is_asked_at_each_write_of_its_type_and_at_no_im
     given.insert("status".into(), "proposed".into());
     let (wait, facts) = (Duration::from_secs(1), WriterFacts::nobody("a copy"));
     let mut b = design.import_batch(wait, facts.clone(), false).unwrap();
-    b.put_imported_record("Recipe", "b", given.clone(), None)
+    b.put_imported_record("Recipe", "b", given.clone(), None, None)
         .unwrap();
     b.commit().unwrap();
     let mut b = design.import_batch_as_held(wait, facts).unwrap();
-    b.put_imported_record("Recipe", "c", given, None).unwrap();
+    b.put_imported_record("Recipe", "c", given, None, None)
+        .unwrap();
     b.commit().unwrap();
     assert_eq!(handed.lock().unwrap().len(), asked);
     assert_eq!(all(design.view().records_of_type("Recipe")).len(), 3);

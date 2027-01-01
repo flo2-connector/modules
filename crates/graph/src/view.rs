@@ -18,6 +18,7 @@ use store::{Direction, KeyRange, StoreView};
 use crate::beside::Beside;
 use crate::changes::{ConsumerId, DerivedState};
 use crate::held::{Held, HeldDesign, HeldEnd, HeldLinks, HeldRecords, InUse};
+use crate::last_writer::{self, LastWriter};
 use crate::layout::{CODE_LEN, Kind, Layout, META_KEY, Space};
 use crate::rules::{Fields, RuleSet};
 use crate::runs::Runs;
@@ -84,10 +85,11 @@ pub enum ReadKind {
     FulltextProperties,
     Derived,
     Reading,
+    LastWriter,
 }
 
 impl ReadKind {
-    const COUNT: usize = 14;
+    const COUNT: usize = 15;
 
     fn index(self) -> usize {
         self as usize
@@ -298,6 +300,18 @@ pub trait Reader: fmt::Debug {
 
     /// A record's stamps, or `None` when there is no such record.
     fn stamps(&self, record_type: &str, id: &str) -> Result<Option<Stamps>, GraphError>;
+
+    /// Who a record was last written for, and through which agent; or `None` when there is no such record. Nobody is
+    /// known where nobody was named, in a record written before this was kept, and in a program that does not keep it.
+    fn record_writer(&self, record_type: &str, id: &str) -> Result<Option<LastWriter>, GraphError>;
+
+    /// The same of a link, or `None` when there is no such link.
+    fn link_writer(
+        &self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError>;
 
     /// A record's content hash (stamps left out: choice G8), or `None` when there is no such record.
     fn content_hash(&self, record_type: &str, id: &str) -> Result<Option<String>, GraphError>;
@@ -771,6 +785,31 @@ impl<'a> Ctx<'a> {
             .transpose()
     }
 
+    /// Who a record was last written for, by its type code. It stands in the record's value, so one read serves.
+    pub(crate) fn raw_record_writer(
+        &self,
+        code: [u8; CODE_LEN],
+        id: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.src
+            .fetch(Space::Records, &self.layout.record_key(code, id))?
+            .map(|bytes| stamps::decode_record_writer(&bytes))
+            .transpose()
+    }
+
+    /// Who a link was last written for, by its type code.
+    pub(crate) fn raw_link_writer(
+        &self,
+        code: [u8; CODE_LEN],
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.src
+            .fetch(Space::Links, &self.layout.link_key(code, from, to))?
+            .map(|bytes| last_writer::decode_after(&bytes))
+            .transpose()
+    }
+
     /// Every link at one end of a record, as `(link type, other end)`, in key order. For a record's delete.
     pub(crate) fn ends_at(
         &self,
@@ -1081,6 +1120,30 @@ impl<'a> Ctx<'a> {
             .fetch(Space::Records, &self.layout.record_key(code, id))?
             .map(|bytes| stamps::decode_stamps(&bytes).map(|(stamps, _)| stamps))
             .transpose()
+    }
+
+    pub(crate) fn record_writer(
+        &self,
+        record_type: &str,
+        id: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.count(ReadKind::LastWriter);
+        let code = self.layout.record_code(record_type)?;
+        self.layout.check_id(id)?;
+        self.raw_record_writer(code, id)
+    }
+
+    pub(crate) fn link_writer(
+        &self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.count(ReadKind::LastWriter);
+        let code = self.layout.link_code(link_type)?;
+        self.layout.check_id(from)?;
+        self.layout.check_id(to)?;
+        self.raw_link_writer(code, from, to)
     }
 
     pub(crate) fn content_hash(
@@ -1599,6 +1662,19 @@ impl Reader for View {
 
     fn stamps(&self, record_type: &str, id: &str) -> Result<Option<Stamps>, GraphError> {
         self.ctx().stamps(record_type, id)
+    }
+
+    fn record_writer(&self, record_type: &str, id: &str) -> Result<Option<LastWriter>, GraphError> {
+        self.ctx().record_writer(record_type, id)
+    }
+
+    fn link_writer(
+        &self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.ctx().link_writer(link_type, from, to)
     }
 
     fn content_hash(&self, record_type: &str, id: &str) -> Result<Option<String>, GraphError> {

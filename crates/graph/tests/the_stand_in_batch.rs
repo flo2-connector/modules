@@ -14,9 +14,9 @@ use std::time::Duration;
 use common::{Backend, all, bench, on_both_backends, recipe, settings};
 use graph::stand_in::{StandInDesign, StandInReader};
 use graph::{
-    Clock, Established, Expect, Fields, GraphError, ImportWriter, ImportedTimes, Link, Mark,
-    Reader, Receipt, Record, Rule, RunsRules, Scope, Stream, TellsFollowers, Value, Writer,
-    WriterFacts, Written, format_stamp_time, props,
+    Clock, Established, Expect, Fields, GraphError, ImportWriter, ImportedTimes, LastWriter, Link,
+    Mark, Reader, Receipt, Record, Rule, RunsRules, Scope, StampOrigin, Stream, TellsFollowers,
+    Value, Writer, WriterFacts, Written, format_stamp_time, props,
 };
 
 const WAIT: Duration = Duration::from_millis(20);
@@ -42,7 +42,7 @@ fn by(who: &str) -> WriterFacts {
     WriterFacts {
         writes_for: Some(who.to_string()),
         established: Established::CallerSaid,
-        acting_agent: None,
+        acting_agent: (who == "crew:b").then(|| "agent:x".to_string()),
     }
 }
 
@@ -157,8 +157,8 @@ fn write(w: &mut dyn Writer, kind: u64, x: &str, y: &str, n: u64) -> String {
     }
 }
 
-/// Everything a reader answers, in words: each record with its times, its content hash and its reading in full, and the
-/// links at it both ways in the order given.
+/// Everything a reader answers, in words: each record with its times, who wrote it last, its content hash and its
+/// reading in full, and the links at it both ways in the order given, each with who wrote it last.
 fn held(r: &dyn Reader) -> Vec<String> {
     let mut out = Vec::new();
     for t in ["Recipe", "Bench", "Tasting", "Gauge", "Query"] {
@@ -166,9 +166,13 @@ fn held(r: &dyn Reader) -> Vec<String> {
         for record in all(r.records_of_type(t)) {
             let id = &record.id;
             out.push(format!("{record:?} {:?}", r.stamps(t, id).unwrap()));
+            out.push(format!("{:?}", r.record_writer(t, id).unwrap()));
             out.push(format!("{:?}", r.content_hash(t, id).unwrap()));
             out.push(format!("{:?}", r.reading(t, id).unwrap()));
-            out.push(format!("out {:?}", all(r.links_out(id, None))));
+            for link in all(r.links_out(id, None)) {
+                let by = r.link_writer(&link.link_type, &link.from, &link.to);
+                out.push(format!("out {link:?} {:?}", by.unwrap()));
+            }
             out.push(format!("in {:?}", all(r.links_in(id, None))));
             out.push(format!("{:?}", r.record_by_id(id).unwrap()));
         }
@@ -306,33 +310,40 @@ fn import(w: &mut dyn ImportWriter, kind: u64, x: &str, y: &str, n: u64, at: i64
         answered: text(n % 7 > 3, time(at + n as i64 % 60 - 30)).or(text(n % 7 == 3, y.into())),
     };
     let times = (!n.is_multiple_of(6)).then_some(times);
+    // Who the file says wrote it last: somebody, somebody through an agent, neither, or nothing said.
+    let writer = (!n.is_multiple_of(4)).then(|| LastWriter {
+        writes_for: text(n % 4 > 1, format!("crew:{}", n % 3)),
+        acting_agent: text(n % 4 > 2, "agent:y".to_string()),
+        origin: StampOrigin::Imported,
+    });
     let link = |w: &mut dyn ImportWriter, link_type, from: [&str; 2], to: [&str; 2], given| {
-        said(w.put_imported_link(link_type, from[0], from[1], to[0], to[1], given))
+        let writer = writer.clone();
+        said(w.put_imported_link(link_type, from[0], from[1], to[0], to[1], given, writer))
     };
     let (of_x, of_y) = (["Recipe", x], ["Recipe", y]);
     match kind {
-        0 | 1 => said(w.put_imported_record("Recipe", x, recipe(x), times)),
-        2 => said(w.put_imported_record("Recipe", x, recipe(y), times)),
+        0 | 1 => said(w.put_imported_record("Recipe", x, recipe(x), times, writer)),
+        2 => said(w.put_imported_record("Recipe", x, recipe(y), times, writer)),
         3 => {
             let faults =
                 props! {"name" => x, "priority" => "nonsense", "status" => 3, "extra" => y};
-            said(w.put_imported_record("Recipe", x, faults, times))
+            said(w.put_imported_record("Recipe", x, faults, times, writer))
         }
-        4 => said(w.put_imported_record("NoSuchType", x, recipe(x), times)),
+        4 => said(w.put_imported_record("NoSuchType", x, recipe(x), times, writer)),
         5 => {
             let stamped = props! {"name" => x, "statement" => y, "server_created_at" => y};
-            said(w.put_imported_record("Recipe", x, stamped, times))
+            said(w.put_imported_record("Recipe", x, stamped, times, writer))
         }
-        6 => said(w.put_imported_record("Recipe", "bad\0id", recipe(x), times)),
+        6 => said(w.put_imported_record("Recipe", "bad\0id", recipe(x), times, writer)),
         7 | 8 => {
             let of = props! {"subject_id" => x};
-            said(w.put_imported_record("Tasting", &fact, of, times))
+            said(w.put_imported_record("Tasting", &fact, of, times, writer))
         }
         9 => {
             let given = props! {"target_id" => x, "dimension" => "cost", "score" => 1};
-            said(w.put_imported_record("Gauge", "gauge:1", given, times))
+            said(w.put_imported_record("Gauge", "gauge:1", given, times, writer))
         }
-        10 => said(w.put_imported_record("Bench", x, bench(x), times)),
+        10 => said(w.put_imported_record("Bench", x, bench(x), times, writer)),
         11 => link(w, "NEEDS", of_x, of_y, props! {"rationale" => fact}),
         12 => link(w, "SPLITS_INTO", of_x, of_y, props! {"coverage" => 1}),
         13 => link(w, "NEEDS", of_x, of_x, props! {}),
@@ -573,6 +584,13 @@ fn given_a_schema_the_stand_in_refuses_the_asks_a_view_refuses_and_orders_links_
             links(r.links_of_type("HELPS_MAKE")),
             said(r.stamps(none, "rec:a").map(|_| ())),
             said(r.stamps("Recipe", bad).map(|_| ())),
+            said(r.record_writer(none, "rec:a")),
+            said(r.record_writer("Recipe", bad)),
+            said(r.record_writer("Recipe", "rec:none")),
+            said(r.link_writer(none, "rec:a", "rec:b")),
+            said(r.link_writer("NEEDS", bad, "rec:b")),
+            said(r.link_writer("NEEDS", "rec:a", bad)),
+            said(r.link_writer("NEEDS", "rec:b", "rec:a")),
             said(r.content_hash(none, "rec:a")),
             said(r.content_hash("Recipe", bad)),
             said(r.fulltext_properties(none)),

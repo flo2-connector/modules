@@ -835,7 +835,9 @@ mod tests {
             origin: crate::StampOrigin::Written,
         };
         let properties = props! {"name" => "A", "statement" => "A holds.", "status" => "proposed", "priority" => "medium"};
-        let value = crate::stamps::encode_record(&before, &properties).unwrap();
+        let value =
+            crate::stamps::encode_record(&before, &properties, &crate::LastWriter::unknown())
+                .unwrap();
         assert_eq!(value[0], 0b110, "one byte of flags, with neither newer bit");
         let code = layout.record_code("Recipe").unwrap();
         let mut first = store::Batch::new();

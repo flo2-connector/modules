@@ -139,6 +139,7 @@ mod tests {
             "rec:a",
             props! {"name" => "A", "statement" => "A holds."},
             None,
+            None,
         )
         .unwrap();
         b.commit().unwrap();

@@ -16,6 +16,7 @@ use crate::changes::{
     links_before_their_records, prefixes_covering,
 };
 use crate::checks::{self, text_of};
+use crate::last_writer::{self, LastWriter};
 use crate::layout::{CODE_LEN, Kind, META_KEY, Space};
 use crate::open::{Shared, WriterGuard, lock};
 use crate::rules::{Fields, LinkPut, RecordPut, Written};
@@ -158,6 +159,13 @@ enum Origin {
 enum Ends {
     ToCheck,
     Held { list_faults: bool },
+}
+
+/// What a file says of a record beside its properties.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Brought {
+    pub(crate) times: Option<ImportedTimes>,
+    pub(crate) writer: Option<LastWriter>,
 }
 
 /// What an import batch does with what it is handed.
@@ -488,7 +496,7 @@ impl Batch {
         expect: Expect,
     ) -> Result<WriteOutcome, GraphError> {
         self.whole(|b| {
-            b.put_record_inner(record_type, id, properties, expect, None, false)
+            b.put_record_inner(record_type, id, properties, expect, None)
                 .map(|written| written.unwrap_or_default())
         })
     }
@@ -527,36 +535,31 @@ impl Batch {
                 properties.remove(name);
             }
             properties.extend(set);
-            b.put_record_inner(record_type, id, properties, Expect::Existing, None, false)
+            b.put_record_inner(record_type, id, properties, Expect::Existing, None)
                 .map(|written| written.unwrap_or_default())
         })
     }
 
-    /// Put an imported record (import batch only): the times it brings kept and marked imported; every schema
-    /// fault listed in the report, and the record kept despite them only when the batch keeps what is faulted; a
-    /// record-naming property naming nothing kept and named in the report.
+    /// Put an imported record (import batch only): the times it brings, and who it says wrote it last, kept and marked
+    /// imported; every schema fault listed in the report, and the record kept despite them only when the batch keeps what
+    /// is faulted; a record-naming property naming nothing kept and named in the report.
     pub fn put_imported_record(
         &mut self,
         record_type: &str,
         id: &str,
         properties: Properties,
         times: Option<ImportedTimes>,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError> {
         if !self.is_import() {
             return Err(self.shared.layout.refusal(Reason::WrongBatch {
                 ask: "putting an imported record",
             }));
         }
+        let brought = Brought { times, writer };
         self.whole(|b| {
-            b.put_record_inner(
-                record_type,
-                id,
-                properties,
-                Expect::Either,
-                times.as_ref(),
-                true,
-            )
-            .map(|written| written.map_or(ImportWrite::Faulted, ImportWrite::Written))
+            b.put_record_inner(record_type, id, properties, Expect::Either, Some(&brought))
+                .map(|written| written.map_or(ImportWrite::Faulted, ImportWrite::Written))
         })
     }
 
@@ -577,12 +580,14 @@ impl Batch {
         let Some((mut stamps, properties)) = self.inner().raw_record(code, id)? else {
             return Err(self.shared.layout.absent(record_type, id));
         };
+        let writer = self.inner().raw_record_writer(code, id)?;
+        let writer = writer.unwrap_or_else(LastWriter::unknown);
         stamps.answered = Some(self.a_later_time());
         let key = self.shared.layout.record_key(code, id);
         self.set(
             Space::Records,
             key,
-            Some(stamps::encode_record(&stamps, &properties)?),
+            Some(stamps::encode_record(&stamps, &properties, &writer)?),
         );
         Ok(())
     }
@@ -595,9 +600,9 @@ impl Batch {
         id: &str,
         mut properties: Properties,
         expect: Expect,
-        times: Option<&ImportedTimes>,
-        list_faults: bool,
+        from_a_file: Option<&Brought>,
     ) -> Result<Option<WriteOutcome>, GraphError> {
+        let list_faults = from_a_file.is_some();
         let layout = self.shared.layout;
         let settings = &layout.settings;
         let schema = settings.schema;
@@ -696,7 +701,7 @@ impl Batch {
             id,
             &record.properties,
             old.as_ref(),
-            (times, list_faults),
+            from_a_file,
         )?;
         // 8. The paired links follow their properties.
         self.keep_pairs(name, id, &record.properties, old.as_ref().map(|(_, p)| p))?;
@@ -709,9 +714,9 @@ impl Batch {
         Ok(Some(WriteOutcome { undeclared, fields }))
     }
 
-    /// Write a record's keys. A write that changes no property keeps its stamps and writes nothing. `brought` is the
-    /// times a file brings and whether the record is a file's: one an import batch makes that no file states, such as
-    /// the snapshot of what the import replaced, is written here and now, and stamped so.
+    /// Write a record's keys. A write that changes no property keeps its stamps and writes nothing. `from_a_file` is
+    /// what a file brings beside the properties, where the record is a file's: one an import batch makes that no file
+    /// states, such as the snapshot of what the import replaced, is written here and now, and stamped so.
     fn write_record(
         &mut self,
         code: [u8; CODE_LEN],
@@ -719,12 +724,13 @@ impl Batch {
         id: &str,
         properties: &Properties,
         old: Option<&(Stamps, Properties)>,
-        (times, from_a_file): (Option<&ImportedTimes>, bool),
+        from_a_file: Option<&Brought>,
     ) -> Result<(), GraphError> {
         let changed = old.is_none_or(|(_, before)| before != properties);
         let old_stamps = old.map(|(stamps, _)| stamps);
         // A program that keeps no later times is told of none, and leaves the ones it finds.
         let keeps_later = self.shared.layout.settings.later_times;
+        let times = from_a_file.and_then(|file| file.times.as_ref());
         let times = times.map(|times| match keeps_later {
             true => times.clone(),
             false => ImportedTimes {
@@ -738,7 +744,8 @@ impl Batch {
             && old.is_some_and(|(_, before)| {
                 stamps::words_changed(self.shared.layout.schema(), name, before, properties)
             });
-        let stamps = if self.is_import() && (from_a_file || old.is_some()) {
+        let as_imported = self.is_import() && (from_a_file.is_some() || old.is_some());
+        let stamps = if as_imported {
             let stamps = stamps::stamps_for_import(
                 old_stamps,
                 changed,
@@ -760,14 +767,27 @@ impl Batch {
                 .then(|| self.a_later_time_at(&now));
             stamps::stamps_for_write(old_stamps, changed, &now, words)
         };
-        if !changed && old_stamps == Some(&stamps) {
+        let writer = from_a_file.and_then(|file| file.writer.as_ref());
+        if !changed && old_stamps == Some(&stamps) && writer.is_none() {
             return Ok(());
         }
+        // Who it was last written for is read only where the write may leave it.
+        let held = match changed {
+            true => None,
+            false => self.inner().raw_record_writer(code, id)?,
+        };
         let layout = self.shared.layout;
+        let writer = last_writer::after_a_write(
+            layout.settings.last_writer,
+            held,
+            changed,
+            &self.facts,
+            as_imported.then_some(writer),
+        );
         self.set(
             Space::Records,
             layout.record_key(code, id),
-            Some(stamps::encode_record(&stamps, properties)?),
+            Some(stamps::encode_record(&stamps, properties, &writer)?),
         );
         if old.is_none() {
             self.set(
@@ -865,6 +885,7 @@ impl Batch {
                 Origin::Paired,
                 (from_type, to_type),
                 Ends::Held { list_faults: false },
+                None,
             )?;
         }
         Ok(())
@@ -946,6 +967,7 @@ impl Batch {
                 Origin::Direct,
                 (from_type, to_type),
                 Ends::ToCheck,
+                None,
             )
             .map(|written| written.unwrap_or_default())
         })
@@ -975,7 +997,9 @@ impl Batch {
 
     /// Put an imported link (import batch only). Each end is given with its record type. A link whose end is not
     /// held under that type is skipped and named; every schema fault is listed; a link to itself and a
-    /// record-naming property naming nothing are kept and named.
+    /// record-naming property naming nothing are kept and named. Who the file says wrote it last is kept, and marked
+    /// imported.
+    #[allow(clippy::too_many_arguments)]
     pub fn put_imported_link(
         &mut self,
         link_type: &str,
@@ -984,6 +1008,7 @@ impl Batch {
         to_type: &str,
         to: &str,
         properties: Properties,
+        writer: Option<LastWriter>,
     ) -> Result<ImportWrite, GraphError> {
         if !self.is_import() {
             return Err(self.shared.layout.refusal(Reason::WrongBatch {
@@ -1012,6 +1037,7 @@ impl Batch {
                 Origin::Direct,
                 (from_type, to_type),
                 Ends::Held { list_faults: true },
+                writer.as_ref(),
             )
             .map(|written| written.map_or(ImportWrite::Faulted, ImportWrite::Written))
         })
@@ -1044,6 +1070,7 @@ impl Batch {
         origin: Origin,
         types: (&str, &str),
         ends: Ends,
+        brought: Option<&LastWriter>,
     ) -> Result<Option<WriteOutcome>, GraphError> {
         let list_faults = matches!(ends, Ends::Held { list_faults: true });
         let layout = self.shared.layout;
@@ -1171,14 +1198,31 @@ impl Batch {
             };
             rules.before_link_put(self, &put, self.is_import())?;
         }
-        // The three keys; a link written again unchanged writes nothing.
-        if existing.as_ref() != Some(&link.properties) {
-            let layout = self.shared.layout;
+        // The three keys; a link written again unchanged writes nothing, but for who a file says wrote it.
+        let changed = existing.as_ref() != Some(&link.properties);
+        let layout = self.shared.layout;
+        if changed || brought.is_some() {
+            let held = match changed {
+                true => None,
+                false => self.inner().raw_link_writer(code, from, to)?,
+            };
+            // One an import's rule draws of its own is written here and now; its record's copy is the file's.
+            let as_imported =
+                self.is_import() && (list_faults || origin != Origin::Direct || existing.is_some());
+            let writer = last_writer::after_a_write(
+                layout.settings.last_writer,
+                held,
+                changed,
+                &self.facts,
+                as_imported.then_some(brought),
+            );
             self.set(
                 Space::Links,
                 layout.link_key(code, from, to),
-                Some(stamps::encode_properties(&link.properties)?),
+                Some(stamps::encode_link(&link.properties, &writer)?),
             );
+        }
+        if changed {
             self.set(
                 Space::LinksOut,
                 layout.end_key(from, code, to),
@@ -1693,6 +1737,19 @@ impl Reader for Batch {
 
     fn stamps(&self, record_type: &str, id: &str) -> Result<Option<Stamps>, GraphError> {
         self.ctx().stamps(record_type, id)
+    }
+
+    fn record_writer(&self, record_type: &str, id: &str) -> Result<Option<LastWriter>, GraphError> {
+        self.ctx().record_writer(record_type, id)
+    }
+
+    fn link_writer(
+        &self,
+        link_type: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<LastWriter>, GraphError> {
+        self.ctx().link_writer(link_type, from, to)
     }
 
     fn content_hash(&self, record_type: &str, id: &str) -> Result<Option<String>, GraphError> {
